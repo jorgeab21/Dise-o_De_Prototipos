@@ -4,7 +4,7 @@
 
 Proyecto semestral del curso **IND474 · Diseño y Prototipo para el Desarrollo de Productos Físicos** · Universidad Adolfo Ibáñez, Facultad de Ingeniería y Ciencias · 2026, segundo semestre · Profesor: Sebastián Duarte.
 
-> **Estado (13-oct-2026):** propuesta entregada (Semana 8). Para la Semana 10 están listos los documentos de diseño y el esquemático de la PCB (ERC sin errores); en curso, el layout de la PCB y el prototipo en protoboard.
+> **Estado (3-dic-2026):** PCB v1.0 fabricada (5 placas, JLCPCB, USD 8.88 sin envío). Placa 2 en bring-up por etapas: módulo, DAC y 6 de 8 botones probados; falta la pantalla. Firmware del juego y carcasa en curso. Entrega final: evaluación en mesa (Semana 15).
 
 ---
 
@@ -104,6 +104,58 @@ No encontramos en el mercado chileno un dispositivo que combine las cuatro carac
 
 ---
 
+## Entrega final (Semana 15)
+
+| Lo que pide la evaluación | Dónde está | Estado |
+| :-- | :-- | :-- |
+| Perfil de usuario, requisitos y trazabilidad | [DECISIONES.md](DECISIONES.md) | 🟡 Plantilla: falta evidencia de 3 personas |
+| Placa: KiCad, BOM, gerbers | [hardware/](hardware/) | ✅ |
+| Cambios respecto del diseño | [hardware/CAMBIOS.md](hardware/CAMBIOS.md) | ✅ |
+| Bring-up con mediciones y fotos | [hardware/bringup/](hardware/bringup/) | 🟡 Faltan consumo, fotos macro y log |
+| Firmware, archivo de pines y cómo cargarlo | [firmware/](firmware/) | 🟡 Pruebas listas; falta el juego |
+| CAD, STL, probeta y CMF | [cad/](cad/) | 🟡 Fusion listo; faltan STL, probeta y CMF |
+| Experiencia de uso (2 personas) | [experiencia/](experiencia/) | ☐ Plantilla |
+| Presentación en PDF | [docs/](docs/) | ☐ |
+
+### Pinout (igual al esquemático, ver [firmware/pines.h](firmware/pines.h))
+
+| Función | GPIO | Pin del módulo | | Función | GPIO | Pin del módulo |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| LCD CS | GP0 | 1 | | SELECT | GP12 | 16 |
+| LCD RESET | GP1 | 2 | | START | GP13 | 17 |
+| LCD DC | GP2 | 4 | | B | GP14 | 19 |
+| LCD MOSI | GP3 | 5 | | A | GP15 | 20 |
+| LCD SCK | GP6 | 9 | | DOWN | GP16 | 21 |
+| LCD LED (PWM) | GP26 | 31 | | LEFT | GP17 | 22 |
+| I2S BCK | GP20 | 26 | | UP | GP18 | 24 |
+| I2S LCK | GP21 | 27 | | RIGHT | GP19 | 25 |
+| I2S DIN | GP22 | 29 | | 3V3 / GND | — | 36 / 38 (TP1 / TP2) |
+
+Botones con pull-up interno (apretado = LOW). Pantalla con `tft.setRotation(3)`.
+
+### Cómo reproducirlo
+
+1. **Fabricar la placa:** subir [hardware/fabricacion/KIDBOX_gerbers_v1.0.zip](hardware/fabricacion/KIDBOX_gerbers_v1.0.zip) a JLCPCB (2 capas, 1.6 mm). Ver [hardware/README.md](hardware/README.md#pedido-en-jlcpcb).
+2. **Comprar y soldar:** BOM en [hardware/KIDBOX/BOM_compra.csv](hardware/KIDBOX/BOM_compra.csv). Orden de soldadura en [hardware/README.md](hardware/README.md#orden-de-soldadura) y armado por etapas en [hardware/bringup/](hardware/bringup/).
+3. **Cargar el firmware:** [firmware/README.md](firmware/README.md).
+4. **Imprimir la carcasa:** [cad/README.md](cad/README.md).
+5. **Batería:** LiPo 103450 de 3.7 V al conector BAT del RP2350-Plus. **Medir la polaridad con el multímetro antes de conectar.** Se carga por el USB-C del módulo.
+
+### Estructura del repositorio
+
+```
+README.md        Este archivo: perfil, pinout, cómo reproducir
+DECISIONES.md    Decisión → requisito → evidencia
+hardware/        KiCad, BOM, gerbers, CAMBIOS.md, bringup/
+firmware/        pines.h, pruebas/ de bring-up, juego/
+cad/             Fusion 360, STL, probeta, CMF
+experiencia/     Prueba con usuarios, hallazgos y cambios
+docs/            Presentación final y documentos de la Semana 10
+Documentacion/   Investigación y fuentes (propuesta Semana 8)
+```
+
+---
+
 ## Índice del trabajo
 
 ### Entregas
@@ -111,21 +163,20 @@ No encontramos en el mercado chileno un dispositivo que combine las cuatro carac
 | Semana | Fecha | Entrega | Documentos |
 | :-- | :-- | :-- | :-- |
 | 8 | 2 oct 2026 | Propuesta del proyecto, ideación y factibilidad (Concepto A vs. B) y BOM preliminar | [KIDBOX.md](Documentacion/KIDBOX.md) · [Documentacion KIDBOX.pdf](Documentacion/Documentacion%20KIDBOX.pdf) · [Ideación de Conceptos y factibilidad.pdf](Documentacion/Ideación%20de%20Conceptos%20y%20factibilidad.pdf) (el BOM preliminar fue reemplazado por la lista de la Semana 10) |
-| 10 | 16 oct 2026 | Requisitos, bocetos, BOM, arquitectura HW/SW, PCB/Gerber y plan de desarrollo | [1. Requisitos](1.KIDBOX_Requisitos_y_Requerimientos_Tecnicos.md) · [2. Bocetos](2.KIDBOX_Diagramas_Bocetos_Diseno_Fisico.md) · [3. Componentes](3.KIDBOX_Lista_componentes_electrónicos.md) · [4. Arquitectura](4.KIDBOX_Diagrama_arquitectura_del_Sistema.md) · [5. PCB](hardware/) *(esquemático listo; layout y Gerbers en curso)* · [6. Plan](6.KIDBOX_Plan_de_Desarrollo.md) |
-| 12 | 30 oct 2026 | Prototipo en desarrollo | *Pendiente* |
-| 13 | 6 nov 2026 | Pruebas con usuarios | *Pendiente* |
-| 14 | 13 nov 2026 | Entrega final y presentación | *Pendiente* |
+| 10 | 16 oct 2026 | Requisitos, bocetos, BOM, arquitectura HW/SW, PCB/Gerber y plan de desarrollo | [1. Requisitos](docs/1.KIDBOX_Requisitos_y_Requerimientos_Tecnicos.md) · [2. Bocetos](docs/2.KIDBOX_Diagramas_Bocetos_Diseno_Fisico.md) · [3. Componentes](docs/3.KIDBOX_Lista_componentes_electrónicos.md) · [4. Arquitectura](docs/4.KIDBOX_Diagrama_arquitectura_del_Sistema.md) · [5. PCB](hardware/) · [6. Plan](docs/6.KIDBOX_Plan_de_Desarrollo.md) |
+| 11 | 28 oct 2026 | PCB v1.0 enviada a fabricar | [hardware/](hardware/) |
+| 15 | *(confirmar)* | Evaluación del prototipo en mesa | Ver *Entrega final* arriba |
 
 ### Documentos del repositorio
 
 | Documento | Contenido |
 | :-- | :-- |
-| [1.KIDBOX_Requisitos_y_Requerimientos_Tecnicos.md](1.KIDBOX_Requisitos_y_Requerimientos_Tecnicos.md) | Requisitos funcionales, requerimientos técnicos y metas físicas. |
-| [2.KIDBOX_Diagramas_Bocetos_Diseno_Fisico.md](2.KIDBOX_Diagramas_Bocetos_Diseno_Fisico.md) | Distribución de controles, boceto de la consola, corte lateral y consideraciones mecánicas. |
-| [3.KIDBOX_Lista_componentes_electrónicos.md](3.KIDBOX_Lista_componentes_electrónicos.md) | Lista de componentes del producto (BOM), criterio de batería y estado de cada pieza. |
-| [4.KIDBOX_Diagrama_arquitectura_del_Sistema.md](4.KIDBOX_Diagrama_arquitectura_del_Sistema.md) | Arquitectura de hardware y software, asignación de pines y flujo del firmware. |
-| [6.KIDBOX_Plan_de_Desarrollo.md](6.KIDBOX_Plan_de_Desarrollo.md) | Cronograma hasta la entrega final y matriz de riesgos. |
-| [`hardware/`](hardware/) | Diseño de la PCB: especificación, esquemático KiCad, BOM de la PCB, netlist, layout propuesto y hojas de datos. |
+| [docs/1.KIDBOX_Requisitos_y_Requerimientos_Tecnicos.md](docs/1.KIDBOX_Requisitos_y_Requerimientos_Tecnicos.md) | Requisitos funcionales, requerimientos técnicos y metas físicas. |
+| [docs/2.KIDBOX_Diagramas_Bocetos_Diseno_Fisico.md](docs/2.KIDBOX_Diagramas_Bocetos_Diseno_Fisico.md) | Distribución de controles, boceto de la consola, corte lateral y consideraciones mecánicas. |
+| [docs/3.KIDBOX_Lista_componentes_electrónicos.md](docs/3.KIDBOX_Lista_componentes_electrónicos.md) | Lista de componentes del producto (BOM), criterio de batería y estado de cada pieza. |
+| [docs/4.KIDBOX_Diagrama_arquitectura_del_Sistema.md](docs/4.KIDBOX_Diagrama_arquitectura_del_Sistema.md) | Arquitectura de hardware y software, asignación de pines y flujo del firmware. |
+| [docs/6.KIDBOX_Plan_de_Desarrollo.md](docs/6.KIDBOX_Plan_de_Desarrollo.md) | Cronograma hasta la entrega final y matriz de riesgos. |
+| [`hardware/`](hardware/) | Diseño de la PCB: especificación, esquemático KiCad, BOM, netlist, gerbers y hojas de datos. |
 | [Documentacion/KIDBOX.md](Documentacion/KIDBOX.md) | Propuesta completa: problema, usuario, concepto, evidencia, mercado y 16 referencias. |
 | [Documentacion/Ideación de Conceptos y factibilidad.pdf](Documentacion/Ideación%20de%20Conceptos%20y%20factibilidad.pdf) | Comparación de los Conceptos A y B, faltantes y justificación de la elección. |
 | [Documentacion/Documentacion KIDBOX.pdf](Documentacion/Documentacion%20KIDBOX.pdf) | Propuesta en PDF (entrega Semana 8). |

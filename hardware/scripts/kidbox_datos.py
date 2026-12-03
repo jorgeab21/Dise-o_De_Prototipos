@@ -158,6 +158,7 @@ COMPRA = [
          por=1, comprar=1, fab="impresion 3D", mpn="-", prov="-", cod="-", precio="-", estado="Por disenar con la carcasa",
          notas="Reemplaza la cinta doble faz: la bateria no se pega a la PCB (sugerencia del profesor 4.6)"),
     dict(ref="PCB", item="Placa KIDBOX v1.0, 2 capas, 150 x 70 mm, 1.6 mm, HASL sin plomo, verde", por=1, comprar=5,
-         fab="JLCPCB", mpn="-", prov="JLCPCB", cod="fabricacion/KIDBOX_gerbers_v1.0.zip", precio=POR,
-         estado="Lista para pedir (prueba 1:1 del 27-oct aprobada)", notas="5 es el minimo de JLCPCB"),
+         fab="JLCPCB", mpn="KIDBOX v1.0 (diseno propio)", prov="JLCPCB", cod="fabricacion/KIDBOX_gerbers_v1.0.zip",
+         precio="USD 1.78 c/u (USD 8.88 las 5)", estado="Fabricada: 5 placas por USD 8.88 sin envio",
+         notas="5 es el minimo de JLCPCB; precio en dolares, no en CLP; no incluye el envio"),
 ]

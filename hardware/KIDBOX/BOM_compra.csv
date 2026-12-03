@@ -15,4 +15,4 @@ C4,"Condensador electrolitico 10 uF 25 V, radial D4 mm, paso 1.5 mm",1,2,generic
 TP1 TP2,Puntos de prueba (pads de la placa),2,0,-,-,-,-,0,No se compran,"TP1 = +3V3, TP2 = GND"
 H1-H4,Tornillo M2 x L + separador M2 + tuerca,4,4,generico,-,por cotizar,por cotizar,por cotizar,Por definir,L segun la carcasa
 -,"Sujecion de la bateria en la carcasa (bolsillo impreso con fondo de plastico, traba y canal para el cable)",1,1,impresion 3D,-,-,-,-,Por disenar con la carcasa,Reemplaza la cinta doble faz: la bateria no se pega a la PCB (sugerencia del profesor 4.6)
-PCB,"Placa KIDBOX v1.0, 2 capas, 150 x 70 mm, 1.6 mm, HASL sin plomo, verde",1,5,JLCPCB,-,JLCPCB,fabricacion/KIDBOX_gerbers_v1.0.zip,por cotizar,Lista para pedir (prueba 1:1 del 27-oct aprobada),5 es el minimo de JLCPCB
+PCB,"Placa KIDBOX v1.0, 2 capas, 150 x 70 mm, 1.6 mm, HASL sin plomo, verde",1,5,JLCPCB,KIDBOX v1.0 (diseno propio),JLCPCB,fabricacion/KIDBOX_gerbers_v1.0.zip,USD 1.78 c/u (USD 8.88 las 5),Fabricada: 5 placas por USD 8.88 sin envio,5 es el minimo de JLCPCB; precio en dolares no en CLP; no incluye el envio
