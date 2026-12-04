@@ -22,12 +22,12 @@
 #define I2S_DOUT   22
 
 // ============================================================================
-// 2. AUDIO DUAL-CORE (NÚCLEO 1) CON LÍMITE DE SEGURIDAD AL 80%
+// 2. AUDIO DUAL-CORE (NÚCLEO 1) CON LÍMITE DE SEGURIDAD (TOPE 16000, ~50%)
 // ============================================================================
 #define SAMPLE_RATE    44100
 #define MAX_16BIT      32767
-#define SAFE_VOL_CAP   0.80f
-#define MAX_SAFE_AMP   ((int16_t)(MAX_16BIT * SAFE_VOL_CAP)) // 26213 (~80%)
+#define SAFE_VOL_CAP   0.488f  // 16000 / 32767: mismo tope que prueba_kidbox_completa
+#define MAX_SAFE_AMP   ((int16_t)(MAX_16BIT * SAFE_VOL_CAP)) // 15990 (~50%), antes 26213 (80%)
 
 struct ToneCmd {
   uint16_t freq;       // 0 = silencio (pausa entre notas)
@@ -487,7 +487,7 @@ void drawBoot(int stepPct) {
   }
   tft.fillRoundRect(70, 146, 180, 10, 5, C_CARD);
   tft.fillRoundRect(72, 148, (176 * stepPct) / 100, 6, 3, C_CYAN);
-  drawCentered("v1.0  |  MAX AUDIO CAP 80%", 160, 174, C_GRAY, 1);
+  drawCentered("v1.0  |  MAX AUDIO CAP 50%", 160, 174, C_GRAY, 1);
 }
 
 void drawTitle(bool blinkOn) {
@@ -799,7 +799,7 @@ void drawSettingsOverlay() {
   tft.fillRoundRect(36, y0, 248, 36, 5, (settingsIndex == 0) ? C_CARD : tft.color565(20, 28, 52));
   snprintf(buf, sizeof(buf), "%s%s", (settingsIndex == 0) ? "> " : "  ", langEN ? "Volume:" : "Volumen:");
   drawLeft(buf, 44, y0 + 5, (settingsIndex == 0) ? C_YELLOW : C_WHITE, 1);
-  snprintf(buf, sizeof(buf), "%d/10 (Cap %d%%)", volumenGlobal, (volumenGlobal * 80) / 10);
+  snprintf(buf, sizeof(buf), "%d/10 (Cap %d%%)", volumenGlobal, (volumenGlobal * 50) / 10);
   drawLeft(buf, 180, y0 + 5, volumenGlobal > 0 ? C_GREEN : C_RED, 1);
   for (int b = 0; b < 10; b++) {
     tft.fillRoundRect(48 + b * 22, y0 + 21, 18, 8, 2, (b < volumenGlobal) ? C_GREEN : tft.color565(45, 55, 75));
