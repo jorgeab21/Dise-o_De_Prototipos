@@ -22,11 +22,11 @@
 #define I2S_DOUT   22
 
 // ============================================================================
-// 2. AUDIO DUAL-CORE (NÚCLEO 1) CON LÍMITE DE SEGURIDAD (TOPE ~50%)
+// 2. AUDIO DUAL-CORE (NÚCLEO 1) - TOPE MAX 25% (10/10) Y DEFAULT 8/10 (20%)
 // ============================================================================
 #define SAMPLE_RATE    44100
 #define MAX_16BIT      32767
-#define SAFE_VOL_CAP   0.488f  // Tope calibrado en hardware (~16000 / 32767)
+#define SAFE_VOL_CAP   0.244f  // ~8000 / 32767 = 25% max hardware (antiguo 5/10)
 #define MAX_SAFE_AMP   ((int16_t)(MAX_16BIT * SAFE_VOL_CAP))
 
 struct ToneCmd {
@@ -38,8 +38,8 @@ struct ToneCmd {
 volatile ToneCmd audioQueue[AUDIO_QUEUE_SIZE];
 volatile uint8_t aqHead = 0;
 volatile uint8_t aqTail = 0;
-volatile int volumenGlobal = 6; // Escala 0..10
-int savedVolumeBeforeSleep = 6;
+volatile int volumenGlobal = 8; // Default 8/10 = Cap 20% (antiguo 4/10)
+int savedVolumeBeforeSleep = 8;
 
 void playToneAsync(uint16_t freq, uint16_t durationMs) {
   uint8_t nextHead = (aqHead + 1) % AUDIO_QUEUE_SIZE;
@@ -118,7 +118,7 @@ void loop1() {
 }
 
 // ============================================================================
-// 3. PANTALLA CON DOBLE BUFFER EN RAM (TFT_eSprite = 0% PARPADEO)
+// 3. PANTALLA CON DOBLE BUFFER EN RAM (TFT_eSprite EN 2 MITADES SPI)
 // ============================================================================
 TFT_eSPI tft = TFT_eSPI();
 TFT_eSprite spr = TFT_eSprite(&tft);
@@ -206,15 +206,27 @@ int brightness = 90; // 20..100 %
 bool langEN = false; // false = ES, true = EN
 bool needsRedraw = true;
 
-int menuIndex = 0;        // 0..4 (3 juegos + Ajustes + Suspender)
+// Navegación del Menú Principal (Fila 0 = Carrusel 3 Juegos, Fila 1 = Dock Sistema)
+int menuGameIndex = 0;    // 0..2 (Notas Musicales, Memorice, Apple Worm)
+int menuRow = 0;          // 0 = Juegos (arriba), 1 = Sistema (abajo: Ajustes / Suspender)
+int menuSysIndex = 0;     // 0 = Ajustes (tuerca), 1 = Suspender (lunita)
+int menuAnimOffset = 0;   // Desplazamiento horizontal suave en px
+
 int pauseIndex = 0;       // 0..4
 int settingsIndex = 0;    // 0..2
 int levelSelectCursor = 0;
 
 unsigned long bootStartMs = 0;
+unsigned long lastSleepToggleMs = 0;
 bool bootJingleSent = false;
 int lastBootStep = -1;
 bool lastTitleBlink = false;
+
+void pushFullFrame() {
+  // Volcado en dos mitades de 160x240 (38.400 px c/u) para evitar el corte en x=240 de ILI9341
+  spr.pushSprite(0, 0, 0, 0, 160, 240);
+  spr.pushSprite(160, 0, 160, 0, 160, 240);
+}
 
 void applyBrightness() {
   int pwm = map(brightness, 20, 100, 40, 255);
@@ -224,10 +236,10 @@ void applyBrightness() {
 void enterSleepMode() {
   savedVolumeBeforeSleep = volumenGlobal;
   volumenGlobal = 0;
-  aqTail = aqHead; // Limpiar cola de audio
+  aqTail = aqHead;
 
   spr.fillScreen(C_BLACK);
-  spr.pushSprite(0, 0);
+  pushFullFrame();
 
   analogWrite(TFT_BL_PIN, 0);
   digitalWrite(TFT_BL_PIN, LOW);
@@ -242,6 +254,11 @@ void wakeFromSleepMode() {
   delay(120);
   applyBrightness();
   volumenGlobal = savedVolumeBeforeSleep;
+
+  for (int i = 0; i < 8; i++) {
+    btnLastState[i] = digitalRead(BTN_PINS[i]);
+    btnLastDebounce[i] = millis();
+  }
 
   bootStartMs = millis();
   bootJingleSent = false;
@@ -286,7 +303,7 @@ void initSimon() {
 // 6. JUEGO 2: MEMORICE ESPACIAL (3 DIFICULTADES CON DESBLOQUEO)
 // ============================================================================
 int memDiffIdx = 0;      // 0=Fácil (4x2), 1=Medio (4x3, 15 movs), 2=Difícil (4x4, 20 movs, 50s)
-int memUnlockedMax = 0;  // Desbloquea Medio al ganar Fácil, Difícil al ganar Medio
+int memUnlockedMax = 0;
 int memCols = 4, memRows = 2;
 uint8_t memCards[16];
 bool memMatched[16];
@@ -352,7 +369,6 @@ struct WormLevelDef {
 };
 
 const WormLevelDef WORM_LEVELS[6] = {
-  // Nivel 1: Intro (comer las 2 manzanas para abrir el portal)
   {
     "Primer Bocado", "First Bite", -1,
     3, {{3,6},{2,6},{1,6}},
@@ -361,7 +377,6 @@ const WormLevelDef WORM_LEVELS[6] = {
     18, {{1,7},{2,7},{3,7},{4,7},{5,7},{6,7},{7,7},{8,7},{9,7},{10,7},{11,7},{12,7},{13,7},{14,7},
          {11,6},{12,6},{13,6},{14,6}}
   },
-  // Nivel 2: El Puente (comer manzana superior para crecer a 4 antes de cruzar hueco de 3)
   {
     "El Puente", "The Bridge", -1,
     3, {{3,6},{2,6},{1,6}},
@@ -369,7 +384,6 @@ const WormLevelDef WORM_LEVELS[6] = {
     {13,6},
     11, {{1,7},{2,7},{3,7},{4,7},{5,7},{9,7},{10,7},{11,7},{12,7},{13,7},{14,7}}
   },
-  // Nivel 3: Orden Critico (si bajas al foso sin comer la manzana del pilar, no alcanzas a salir)
   {
     "Orden Critico", "Critical Order", -1,
     3, {{3,4},{2,4},{1,4}},
@@ -379,7 +393,6 @@ const WormLevelDef WORM_LEVELS[6] = {
          {3,8},{4,8},{5,8},{6,8},{7,8},{8,8},{9,8},{10,8},{11,8},{12,8},{13,8},{14,8},
          {12,4},{13,4},{14,4},{12,5},{13,5},{14,5},{12,6},{13,6},{14,6},{12,7},{13,7},{14,7}}
   },
-  // Nivel 4: Doble Foso (requiere comer las 3 manzanas en secuencia para escalar el muro final)
   {
     "Doble Foso", "Twin Pits", 28,
     3, {{2,4},{1,4},{0,4}},
@@ -391,7 +404,6 @@ const WormLevelDef WORM_LEVELS[6] = {
          {9,8},{10,8},{11,8},{12,8},
          {13,3},{14,3},{15,3},{13,4},{14,4},{15,4},{13,5},{14,5},{15,5},{13,6},{14,6},{15,6},{13,7},{14,7},{15,7}}
   },
-  // Nivel 5: Islas Aereas (saltos largos con limite de pasos)
   {
     "Islas Aereas", "Sky Islands", 22,
     3, {{2,4},{1,4},{0,4}},
@@ -399,7 +411,6 @@ const WormLevelDef WORM_LEVELS[6] = {
     {15,4},
     9, {{0,5},{1,5},{2,5},{3,5},{6,5},{10,5},{13,5},{14,5},{15,5}}
   },
-  // Nivel 6: La Torre Final (3 manzanas escalonadas hasta la cima)
   {
     "La Torre Final", "Final Tower", 30,
     3, {{2,7},{1,7},{0,7}},
@@ -413,7 +424,7 @@ const WormLevelDef WORM_LEVELS[6] = {
 };
 
 int wormLvlIdx = 0;
-int wormUnlockedMax = 0; // Solo nivel 1 desbloqueado al inicio
+int wormUnlockedMax = 0;
 Pt wormBody[16];
 int wormLen = 3;
 Pt wormApples[3];
@@ -440,7 +451,6 @@ bool isWormWall(int x, int y) {
   for (int i = 0; i < lv.wallCount; i++) {
     if (lv.walls[i].x == x && lv.walls[i].y == y) return true;
   }
-  // En Nivel 6 rellenar columnas sólidas de la torre final (x=13..15, y=1..7)
   if (wormLvlIdx == 5 && x >= 13 && x <= 15 && y >= 1 && y <= 7) return true;
   return false;
 }
@@ -536,7 +546,7 @@ void drawBoot(int stepPct) {
   }
   spr.fillRoundRect(70, 146, 180, 10, 5, C_CARD);
   spr.fillRoundRect(72, 148, (176 * stepPct) / 100, 6, 3, C_CYAN);
-  drawCentered("v2.0  |  DUAL-CORE COGNITIVE OS", 160, 174, C_GRAY, 1);
+  drawCentered("v2.2  |  DUAL-CORE COGNITIVE OS", 160, 174, C_GRAY, 1);
 }
 
 void drawTitle(bool blinkOn) {
@@ -559,34 +569,187 @@ void drawTitle(bool blinkOn) {
     spr.drawRoundRect(26, 144, 268, 28, 6, C_YELLOW);
     drawCentered(langEN ? "PRESS START TO CONTINUE" : "PULSA START PARA CONTINUAR", 160, 158, C_YELLOW, 1);
   }
-  drawCentered("START = Boton Fisico", 160, 204, C_GRAY, 1);
+  drawCentered(langEN ? "SELECT + START = Sleep Mode" : "SELECT + START = Suspender", 160, 204, C_GRAY, 1);
+}
+
+// Ilustraciones pixel-art para los 3 juegos del carrusel superior
+void drawGameCardArt(int idx, int cx, int cy) {
+  if (idx == 0) {
+    // 1. Notas Musicales: 4 pads luminosos en cruz + corchea central
+    spr.fillRoundRect(cx - 18, cy - 30, 36, 20, 5, C_RED);
+    spr.drawRoundRect(cx - 18, cy - 30, 36, 20, 5, C_WHITE);
+    spr.fillRoundRect(cx + 22, cy - 10, 36, 20, 5, C_GREEN);
+    spr.drawRoundRect(cx + 22, cy - 10, 36, 20, 5, C_WHITE);
+    spr.fillRoundRect(cx - 18, cy + 10, 36, 20, 5, C_BLUE);
+    spr.drawRoundRect(cx - 18, cy + 10, 36, 20, 5, C_WHITE);
+    spr.fillRoundRect(cx - 58, cy - 10, 36, 20, 5, C_YELLOW);
+    spr.drawRoundRect(cx - 58, cy - 10, 36, 20, 5, C_WHITE);
+
+    spr.fillCircle(cx - 4, cy + 4, 4, C_CYAN);
+    spr.fillRect(cx - 1, cy - 8, 3, 12, C_CYAN);
+    spr.fillRect(cx - 1, cy - 8, 8, 3, C_CYAN);
+    spr.drawCircle(cx - 68, cy - 20, 3, C_YELLOW);
+    spr.drawCircle(cx + 68, cy + 18, 3, C_CYAN);
+  }
+  else if (idx == 1) {
+    // 2. Memorice Espacial: 3 cartas abanicadas con figuras geométricas
+    spr.fillRoundRect(cx - 64, cy - 22, 38, 46, 5, C_NAVY);
+    spr.drawRoundRect(cx - 64, cy - 22, 38, 46, 5, C_BLUE);
+    drawCentered("?", cx - 45, cy + 1, C_GRAY, 2);
+
+    spr.fillRoundRect(cx + 26, cy - 22, 38, 46, 5, C_CARD);
+    spr.drawRoundRect(cx + 26, cy - 22, 38, 46, 5, C_GREEN);
+    drawShapeIcon(1, cx + 45, cy + 1, 20, C_CYAN);
+
+    spr.fillRoundRect(cx - 21, cy - 27, 42, 54, 6, spr.color565(36, 56, 86));
+    spr.drawRoundRect(cx - 21, cy - 27, 42, 54, 6, C_YELLOW);
+    drawShapeIcon(4, cx, cy, 24, C_YELLOW);
+  }
+  else {
+    // 3. Apple Worm: Plataforma con pasto, gusano verde, manzana roja y portal azul
+    int baseY = cy + 17;
+    for (int b = 0; b < 7; b++) {
+      int bx = cx - 72 + b * 20;
+      spr.fillRoundRect(bx, baseY, 18, 13, 3, C_BROWN);
+      spr.fillRect(bx, baseY, 18, 4, C_GREEN);
+    }
+    for (int s = 0; s < 4; s++) {
+      int sx = cx - 64 + s * 16;
+      int sy = baseY - 15 - (s == 3 ? 4 : 0);
+      spr.fillRoundRect(sx, sy, 15, 14, 4, (s == 3) ? C_LIME : C_GREEN);
+      if (s == 3) {
+        spr.fillCircle(sx + 5, sy + 5, 2, C_WHITE);
+        spr.fillCircle(sx + 11, sy + 5, 2, C_WHITE);
+        spr.drawPixel(sx + 5, sy + 5, C_BLACK);
+        spr.drawPixel(sx + 11, sy + 5, C_BLACK);
+      }
+    }
+    spr.fillCircle(cx + 16, baseY - 9, 7, C_RED);
+    spr.fillRect(cx + 15, baseY - 19, 3, 4, C_GREEN);
+
+    spr.drawCircle(cx + 54, baseY - 11, 10, C_CYAN);
+    spr.drawCircle(cx + 54, baseY - 11, 7, C_WHITE);
+    spr.fillCircle(cx + 54, baseY - 11, 4, C_BLUE);
+  }
+}
+
+void drawCarouselGameCard(int idx, int centerX, bool isCenter, bool rowFocused) {
+  int cardW = isCenter ? 224 : 196;
+  int cardH = isCenter ? 142 : 122;
+  int x = centerX - cardW / 2;
+  int y = isCenter ? 30 : 40;
+
+  if (x + cardW < 0 || x > 320) return;
+
+  const char* titlesES[3] = {"Notas Musicales", "Memorice", "Apple Worm"};
+  const char* titlesEN[3] = {"Musical Notes", "Memory Match", "Apple Worm"};
+  const char* subsES[3]   = {"Memoria auditiva y ritmo", "Memoria visual y atencion", "Logica espacial y puzles"};
+  const char* subsEN[3]   = {"Auditory & rhythm memory", "Visual memory & focus", "Spatial logic & puzzles"};
+  uint16_t accents[3]     = {C_CYAN, C_GREEN, C_LIME};
+
+  uint16_t bg = isCenter ? (rowFocused ? C_CARD : spr.color565(24, 32, 52)) : spr.color565(20, 25, 38);
+  uint16_t border = isCenter ? (rowFocused ? accents[idx] : C_GRAY) : spr.color565(55, 65, 85);
+
+  spr.fillRoundRect(x, y, cardW, cardH, 10, bg);
+  spr.drawRoundRect(x, y, cardW, cardH, 10, border);
+  if (isCenter && rowFocused) {
+    spr.drawRoundRect(x + 1, y + 1, cardW - 2, cardH - 2, 9, border);
+  }
+
+  int artH = isCenter ? 82 : 70;
+  spr.fillRoundRect(x + 10, y + 8, cardW - 20, artH, 7, spr.color565(16, 22, 36));
+  drawGameCardArt(idx, centerX, y + 8 + artH / 2);
+
+  uint16_t titleCol = isCenter ? (rowFocused ? C_YELLOW : C_WHITE) : C_GRAY;
+  drawCentered(langEN ? titlesEN[idx] : titlesES[idx], centerX, y + artH + 22, titleCol, isCenter ? 2 : 1);
+  if (isCenter) {
+    drawCentered(langEN ? subsEN[idx] : subsES[idx], centerX, y + artH + 40, rowFocused ? accents[idx] : C_GRAY, 1);
+  }
+}
+
+// Ícono Tuerca (Ajustes)
+void drawGearIcon(int cx, int cy, uint16_t col, uint16_t bgCol) {
+  spr.fillCircle(cx, cy, 8, col);
+  for (int a = 0; a < 8; a++) {
+    float rad = a * 0.785398f;
+    int gx = cx + (int)roundf(cosf(rad) * 9.0f);
+    int gy = cy + (int)roundf(sinf(rad) * 9.0f);
+    spr.fillRect(gx - 1, gy - 1, 3, 3, col);
+  }
+  spr.fillCircle(cx, cy, 3, bgCol);
+}
+
+// Ícono Lunita (Suspender)
+void drawMoonIcon(int cx, int cy, uint16_t col, uint16_t bgCol) {
+  spr.fillCircle(cx - 1, cy, 8, col);
+  spr.fillCircle(cx + 4, cy - 3, 7, bgCol);
+  spr.drawPixel(cx + 6, cy - 6, C_WHITE);
+  spr.drawPixel(cx + 8, cy + 2, C_CYAN);
 }
 
 void drawMenu() {
   spr.fillScreen(C_BLACK);
-  spr.fillRect(0, 0, 320, 28, C_NAVY);
-  drawLeft("KIDBOX", 12, 6, C_CYAN, 2);
-  drawLeft(langEN ? "MAIN MENU" : "MENU PRINCIPAL", 215, 9, C_WHITE, 1);
-  spr.drawFastHLine(0, 28, 320, C_CYAN);
 
-  const char* titlesES[5] = {"1. Notas Musicales", "2. Memorice", "3. Apple Worm", "4. Ajustes", "5. Suspender"};
-  const char* titlesEN[5] = {"1. Musical Notes", "2. Memory Match", "3. Apple Worm", "4. Settings", "5. Sleep Mode"};
-  const char* subsES[5]   = {"Memoria auditiva y secuencia", "Memoria visual y atencion", "Logica y planificacion espacial", "Volumen, brillo e idioma", "Apagar pantalla (pulsa START)"};
-  const char* subsEN[5]   = {"Auditory & sequence memory", "Visual memory & focus", "Spatial logic & planning", "Volume, brightness & language", "Turn off screen (press START)"};
-  uint16_t accents[5]     = {C_CYAN, C_GREEN, C_LIME, C_ORANGE, C_PINK};
+  // Barra superior
+  spr.fillRect(0, 0, 320, 24, C_NAVY);
+  drawLeft("KIDBOX", 10, 4, C_CYAN, 2);
+  drawLeft(langEN ? "SL+ST: Sleep" : "SL+ST: Suspender", 210, 8, C_GRAY, 1);
+  spr.drawFastHLine(0, 24, 320, C_CYAN);
 
-  for (int i = 0; i < 5; i++) {
-    int y = 34 + i * 36;
-    bool sel = (menuIndex == i);
-    spr.fillRoundRect(14, y, 292, 32, 5, sel ? C_CARD : spr.color565(20, 24, 34));
-    spr.drawRoundRect(14, y, 292, 32, 5, sel ? C_YELLOW : spr.color565(55, 65, 85));
+  // Fila 0: Carrusel horizontal infinito SOLO de juegos (0..2)
+  int prevIdx = (menuGameIndex + 2) % 3;
+  int nextIdx = (menuGameIndex + 1) % 3;
+  int baseCenter = 160 + menuAnimOffset;
+  bool gamesFocused = (menuRow == 0);
 
-    char buf[40];
-    snprintf(buf, sizeof(buf), "%s%s", sel ? "> " : "  ", langEN ? titlesEN[i] : titlesES[i]);
-    drawLeft(buf, 22, y + 4, sel ? C_YELLOW : C_WHITE, 1);
-    drawLeft(langEN ? subsEN[i] : subsES[i], 34, y + 18, sel ? accents[i] : C_GRAY, 1);
+  drawCarouselGameCard(prevIdx, baseCenter - 236, false, false);
+  drawCarouselGameCard(nextIdx, baseCenter + 236, false, false);
+  drawCarouselGameCard(menuGameIndex, baseCenter, menuAnimOffset == 0, gamesFocused);
+
+  if (menuAnimOffset == 0 && gamesFocused) {
+    spr.fillTriangle(10, 101, 22, 91, 22, 111, C_YELLOW);
+    spr.fillTriangle(310, 101, 298, 91, 298, 111, C_YELLOW);
   }
-  drawCentered(langEN ? "D-Pad: Select  |  A: Enter" : "Cruceta: Elegir  |  A: Entrar", 160, 226, C_GRAY, 1);
+
+  // Puntos indicadores de los 3 juegos
+  for (int i = 0; i < 3; i++) {
+    int dx = 144 + i * 16;
+    if (i == menuGameIndex) {
+      spr.fillRoundRect(dx - 5, 176, 10, 5, 2, gamesFocused ? C_YELLOW : C_GRAY);
+    } else {
+      spr.fillCircle(dx, 178, 2, C_GRAY);
+    }
+  }
+
+  // Fila 1: Dock inferior de sistema (Tuerca = Ajustes | Lunita = Suspender)
+  bool sysFocused = (menuRow == 1);
+
+  // Botón 0: Ajustes (Tuerca)
+  bool selGear = sysFocused && (menuSysIndex == 0);
+  uint16_t gearBg = selGear ? C_CARD : spr.color565(20, 25, 38);
+  uint16_t gearBorder = selGear ? C_ORANGE : spr.color565(55, 65, 85);
+  spr.fillRoundRect(36, 187, 118, 33, 8, gearBg);
+  spr.drawRoundRect(36, 187, 118, 33, 8, gearBorder);
+  if (selGear) spr.drawRoundRect(37, 188, 116, 31, 7, C_YELLOW);
+  drawGearIcon(56, 203, selGear ? C_ORANGE : C_GRAY, gearBg);
+  drawLeft(langEN ? "Settings" : "Ajustes", 74, 200, selGear ? C_YELLOW : C_WHITE, 1);
+
+  // Botón 1: Suspender (Lunita)
+  bool selMoon = sysFocused && (menuSysIndex == 1);
+  uint16_t moonBg = selMoon ? C_CARD : spr.color565(20, 25, 38);
+  uint16_t moonBorder = selMoon ? C_PINK : spr.color565(55, 65, 85);
+  spr.fillRoundRect(166, 187, 118, 33, 8, moonBg);
+  spr.drawRoundRect(166, 187, 118, 33, 8, moonBorder);
+  if (selMoon) spr.drawRoundRect(167, 188, 116, 31, 7, C_YELLOW);
+  drawMoonIcon(186, 203, selMoon ? C_YELLOW : C_GRAY, moonBg);
+  drawLeft(langEN ? "Sleep" : "Suspender", 204, 200, selMoon ? C_YELLOW : C_WHITE, 1);
+
+  // Ayuda contextual inferior
+  if (gamesFocused) {
+    drawCentered(langEN ? "<-/->: Games | v: System | A: Play" : "<-/->: Juegos | v: Sistema | A: Jugar", 160, 231, C_GRAY, 1);
+  } else {
+    drawCentered(langEN ? "<-/->: Option | ^: Games | A: Select" : "<-/->: Opcion | ^: Juegos | A: Entrar", 160, 231, C_GRAY, 1);
+  }
 }
 
 void drawGameGuideCard(AppState targetGame, const char* footer) {
@@ -600,28 +763,28 @@ void drawGameGuideCard(AppState targetGame, const char* footer) {
     title = langEN ? "1. Musical Notes" : "1. Notas Musicales";
     if (langEN) {
       l[0]="1. Watch and listen to the pads."; l[1]="2. Repeat the sequence in order."; l[2]="3. Reach Round 4/6 to unlock speed."; l[3]="";
-      l[4]="D-Pad: Choose color / note"; l[5]="SELECT: Speed list (1X/1.5X/2X)"; l[6]="START: Pause Menu";
+      l[4]="D-Pad: Choose color / note"; l[5]="SELECT: Speed list (1X/1.5X/2X)"; l[6]="START: Pause   |   SL+ST: Sleep";
     } else {
       l[0]="1. Observa y escucha las luces."; l[1]="2. Repite la secuencia en orden."; l[2]="3. Ronda 4 y 6 desbloquean vel."; l[3]="";
-      l[4]="Cruceta: Elegir color / nota"; l[5]="SELECT: Lista velocidad"; l[6]="START: Menu de Pausa";
+      l[4]="Cruceta: Elegir color / nota"; l[5]="SELECT: Lista velocidad"; l[6]="START: Pausa   |   SL+ST: Suspender";
     }
   } else if (targetGame == STATE_GAME_MEMORICE) {
     title = langEN ? "2. Memory Match" : "2. Memorice";
     if (langEN) {
       l[0]="1. Match all identical pairs."; l[1]="2. Beat Easy to unlock Medium/Hard."; l[2]="3. Hard adds timer + move limit."; l[3]="";
-      l[4]="D-Pad: Cursor  |  A: Flip card"; l[5]="SELECT: Difficulty list"; l[6]="START: Pause Menu";
+      l[4]="D-Pad: Cursor  |  A: Flip card"; l[5]="SELECT: Difficulty list"; l[6]="START: Pause   |   SL+ST: Sleep";
     } else {
       l[0]="1. Encuentra los pares iguales."; l[1]="2. Gana Facil para desbloquear."; l[2]="3. Dificil tiene tiempo y movs."; l[3]="";
-      l[4]="Cruceta: Cursor  |  A: Voltear"; l[5]="SELECT: Lista dificultad"; l[6]="START: Menu de Pausa";
+      l[4]="Cruceta: Cursor  |  A: Voltear"; l[5]="SELECT: Lista dificultad"; l[6]="START: Pausa   |   SL+ST: Suspender";
     }
   } else {
     title = "3. Apple Worm";
     if (langEN) {
       l[0]="1. Eat ALL apples to open portal."; l[1]="2. Order matters! Grow to climb."; l[2]="3. Beat levels to unlock next."; l[3]="";
-      l[4]="D-Pad: Move worm"; l[5]="SELECT: Level list (1-6)"; l[6]="START: Pause Menu";
+      l[4]="D-Pad: Move worm"; l[5]="SELECT: Level list (1-6)"; l[6]="START: Pause   |   SL+ST: Sleep";
     } else {
       l[0]="1. Come TODAS manzanas para abrir."; l[1]="2. El orden importa para trepar."; l[2]="3. Supera niveles para desbloquear."; l[3]="";
-      l[4]="Cruceta: Mover gusano"; l[5]="SELECT: Lista niveles (1-6)"; l[6]="START: Menu de Pausa";
+      l[4]="Cruceta: Mover gusano"; l[5]="SELECT: Lista niveles (1-6)"; l[6]="START: Pausa   |   SL+ST: Suspender";
     }
   }
 
@@ -637,15 +800,14 @@ void drawSimon() {
   spr.fillRect(0, 0, 320, 26, C_NAVY);
 
   char buf[32];
-  snprintf(buf, sizeof(buf), "%s: %d", langEN ? "ROUND" : "RONDA", simonLen);
-  drawLeft(buf, 10, 8, C_YELLOW, 1);
+  snprintf(buf, sizeof(buf), "%s:%d", langEN ? "RND" : "RONDA", simonLen);
+  drawLeft(buf, 8, 8, C_YELLOW, 1);
 
   const char* spdTxt[3] = {"1X", "1.5X", "2X"};
-  snprintf(buf, sizeof(buf), "VEL:%s", spdTxt[simonSpeedIdx]);
-  drawLeft(buf, 132, 8, C_ORANGE, 1);
+  snprintf(buf, sizeof(buf), "V:%s REC:%d", spdTxt[simonSpeedIdx], simonBest);
+  drawLeft(buf, 74, 8, C_CYAN, 1);
 
-  snprintf(buf, sizeof(buf), "%s: %d", langEN ? "BEST" : "RECORD", simonBest);
-  drawLeft(buf, 232, 8, C_CYAN, 1);
+  drawLeft(langEN ? "SL+ST:Sleep" : "SL+ST:Susp", 242, 8, C_GRAY, 1);
 
   uint16_t mcol = C_CYAN;
   if (simonPhase == 0) {
@@ -681,24 +843,26 @@ void drawMemorice() {
 
   const char* diffES[3] = {"FACIL", "MEDIO", "DIFICIL"};
   const char* diffEN[3] = {"EASY", "MEDIUM", "HARD"};
-  drawLeft(langEN ? diffEN[memDiffIdx] : diffES[memDiffIdx], 10, 8, C_CYAN, 1);
+  drawLeft(langEN ? diffEN[memDiffIdx] : diffES[memDiffIdx], 8, 8, C_CYAN, 1);
 
   char buf[32];
-  if (memMaxMoves > 0) snprintf(buf, sizeof(buf), "MOVS:%d/%d", memMoves, memMaxMoves);
-  else                 snprintf(buf, sizeof(buf), "MOVS:%d", memMoves);
-  drawLeft(buf, 115, 8, C_YELLOW, 1);
+  if (memMaxMoves > 0) snprintf(buf, sizeof(buf), "M:%d/%d", memMoves, memMaxMoves);
+  else                 snprintf(buf, sizeof(buf), "M:%d", memMoves);
+  drawLeft(buf, 66, 8, C_YELLOW, 1);
 
   if (memTimeLimit > 0) {
     int elapsed = (millis() - memStartMs) / 1000;
     int rem = max(0, memTimeLimit - elapsed);
     snprintf(buf, sizeof(buf), "T:%ds", rem);
-    drawLeft(buf, 260, 8, rem <= 10 ? C_RED : C_GREEN, 1);
+    drawLeft(buf, 134, 8, rem <= 10 ? C_RED : C_GREEN, 1);
   } else {
     int matchedPairs = 0;
     for (int i = 0; i < memCols * memRows; i++) if (memMatched[i]) matchedPairs++;
-    snprintf(buf, sizeof(buf), "%d/%d", matchedPairs / 2, (memCols * memRows) / 2);
-    drawLeft(buf, 275, 8, C_GREEN, 1);
+    snprintf(buf, sizeof(buf), "P:%d/%d", matchedPairs / 2, (memCols * memRows) / 2);
+    drawLeft(buf, 134, 8, C_GREEN, 1);
   }
+
+  drawLeft(langEN ? "SL+ST:Sleep" : "SL+ST:Susp", 242, 8, C_GRAY, 1);
 
   uint16_t shapeCols[8] = {C_RED, C_CYAN, C_YELLOW, C_GREEN, C_PURPLE, C_ORANGE, C_PINK, C_LIME};
   int cw = 58, ch = 52, gx = 10, gy = 8;
@@ -751,25 +915,24 @@ void drawWorm() {
   spr.fillRect(0, 0, 320, 26, C_NAVY);
 
   const WormLevelDef& lv = WORM_LEVELS[wormLvlIdx];
-  char buf[40];
-  snprintf(buf, sizeof(buf), "%s %d/6: %s", langEN ? "LVL" : "NIVEL", wormLvlIdx + 1, langEN ? lv.nameEN : lv.nameES);
-  drawLeft(buf, 8, 8, C_YELLOW, 1);
+  char buf[44];
+  snprintf(buf, sizeof(buf), "N%d:%s", wormLvlIdx + 1, langEN ? lv.nameEN : lv.nameES);
+  drawLeft(buf, 6, 8, C_YELLOW, 1);
 
-  // Indicador de manzanas restantes + pasos/largo
   if (wormStepsLeft >= 0) {
     snprintf(buf, sizeof(buf), "M:%d P:%d", wormAppleCount, wormStepsLeft);
-    drawLeft(buf, 232, 8, wormStepsLeft <= 5 ? C_RED : C_ORANGE, 1);
+    drawLeft(buf, 156, 8, wormStepsLeft <= 5 ? C_RED : C_ORANGE, 1);
   } else {
     snprintf(buf, sizeof(buf), "MANZ:%d", wormAppleCount);
-    drawLeft(buf, 252, 8, wormAppleCount == 0 ? C_CYAN : C_LIME, 1);
+    drawLeft(buf, 166, 8, wormAppleCount == 0 ? C_CYAN : C_LIME, 1);
   }
+  drawLeft(langEN ? "SL+ST:Sleep" : "SL+ST:Susp", 242, 8, C_GRAY, 1);
 
   int cell = 18, ox = 16, oy = 32;
   spr.fillRect(ox, oy, 16 * cell, 10 * cell, spr.color565(18, 22, 32));
   for (int c = 0; c <= 16; c++) spr.drawFastVLine(ox + c * cell, oy, 10 * cell, spr.color565(26, 32, 46));
   for (int r = 0; r <= 10; r++) spr.drawFastHLine(ox, oy + r * cell, 16 * cell, spr.color565(26, 32, 46));
 
-  // Muros
   for (int r = 0; r < 10; r++) {
     for (int c = 0; c < 16; c++) {
       if (isWormWall(c, r)) {
@@ -783,7 +946,6 @@ void drawWorm() {
     }
   }
 
-  // Portal: BLOQUEADO (gris con X) mientras queden manzanas; ACTIVO (cian brillante) cuando wormAppleCount == 0
   int pcx = ox + lv.portal.x * cell + cell / 2;
   int pcy = oy + lv.portal.y * cell + cell / 2;
   if (wormAppleCount == 0) {
@@ -796,7 +958,6 @@ void drawWorm() {
     spr.drawLine(pcx + 3, pcy - 3, pcx - 3, pcy + 3, C_RED);
   }
 
-  // Manzanas
   for (int i = 0; i < wormAppleCount; i++) {
     int acx = ox + wormApples[i].x * cell + cell / 2;
     int acy = oy + wormApples[i].y * cell + cell / 2;
@@ -804,7 +965,6 @@ void drawWorm() {
     spr.fillRect(acx - 1, acy - 7, 3, 4, C_GREEN);
   }
 
-  // Gusano
   for (int i = 0; i < wormLen; i++) {
     int sx = ox + wormBody[i].x * cell + 2;
     int sy = oy + wormBody[i].y * cell + 2;
@@ -917,8 +1077,8 @@ void drawSettingsOverlay() {
   spr.fillRoundRect(36, y0, 248, 36, 5, (settingsIndex == 0) ? C_CARD : spr.color565(20, 28, 52));
   snprintf(buf, sizeof(buf), "%s%s", (settingsIndex == 0) ? "> " : "  ", langEN ? "Volume:" : "Volumen:");
   drawLeft(buf, 44, y0 + 5, (settingsIndex == 0) ? C_YELLOW : C_WHITE, 1);
-  snprintf(buf, sizeof(buf), "%d/10 (Cap %d%%)", volumenGlobal, (volumenGlobal * 50) / 10);
-  drawLeft(buf, 180, y0 + 5, volumenGlobal > 0 ? C_GREEN : C_RED, 1);
+  snprintf(buf, sizeof(buf), "%d/10 (Cap %d%%)", volumenGlobal, (volumenGlobal * 25) / 10);
+  drawLeft(buf, 174, y0 + 5, volumenGlobal > 0 ? C_GREEN : C_RED, 1);
   for (int b = 0; b < 10; b++) {
     spr.fillRoundRect(48 + b * 22, y0 + 21, 18, 8, 2, (b < volumenGlobal) ? C_GREEN : spr.color565(45, 55, 75));
   }
@@ -946,15 +1106,7 @@ void drawSettingsOverlay() {
 // 9. LÓGICA DE ENTRADA Y ACTUALIZACIÓN (NÚCLEO 0)
 // ============================================================================
 void handleInput(ButtonId btn) {
-  if (btn == B_NONE || state == STATE_BOOT) return;
-
-  // Modo Suspender: solo despierta con START
-  if (state == STATE_SLEEP) {
-    if (btn == B_START) {
-      wakeFromSleepMode();
-    }
-    return;
-  }
+  if (btn == B_NONE || state == STATE_BOOT || state == STATE_SLEEP) return;
 
   // Selector de Niveles / Dificultad (SELECT)
   if (overlay == OV_LEVEL_SELECT) {
@@ -988,7 +1140,7 @@ void handleInput(ButtonId btn) {
           initWormLevel(levelSelectCursor);
         }
       } else {
-        playToneAsync(180, 140); // Bloqueado
+        playToneAsync(180, 140);
       }
     }
     return;
@@ -1053,7 +1205,7 @@ void handleInput(ButtonId btn) {
       else if (pauseIndex == 1) { playToneAsync(650, 60); restartCurrentGame(); }
       else if (pauseIndex == 2) { overlay = OV_CONTROLS; playToneAsync(800, 50); needsRedraw = true; }
       else if (pauseIndex == 3) { settingsIndex = 0; settingsReturn = OV_PAUSE; overlay = OV_SETTINGS; playToneAsync(800, 50); needsRedraw = true; }
-      else if (pauseIndex == 4) { overlay = OV_NONE; state = STATE_MENU; playToneAsync(380, 90); needsRedraw = true; }
+      else if (pauseIndex == 4) { overlay = OV_NONE; state = STATE_MENU; menuRow = 0; menuAnimOffset = 0; playToneAsync(380, 90); needsRedraw = true; }
     }
     return;
   }
@@ -1063,26 +1215,59 @@ void handleInput(ButtonId btn) {
     if (btn == B_START) {
       playToneAsync(659, 80); playToneAsync(0, 20); playToneAsync(1046, 150);
       state = STATE_MENU;
+      menuRow = 0;
+      menuAnimOffset = 0;
       needsRedraw = true;
     }
     return;
   }
 
-  // Menú Principal (5 opciones: 3 juegos + Ajustes + Suspender)
+  // Menú Principal: Fila 0 = Carrusel 3 Juegos (Izq/Der) | Fila 1 = Dock Sistema (Abajo)
   if (state == STATE_MENU) {
-    if (btn == B_DOWN) { menuIndex = (menuIndex + 1) % 5; playToneAsync(600, 35); needsRedraw = true; }
-    else if (btn == B_UP) { menuIndex = (menuIndex + 4) % 5; playToneAsync(600, 35); needsRedraw = true; }
-    else if (btn == B_A) {
-      if (menuIndex == 4) {
-        enterSleepMode();
-        return;
+    if (menuRow == 0) {
+      if (btn == B_RIGHT) {
+        menuGameIndex = (menuGameIndex + 1) % 3;
+        menuAnimOffset = 228;
+        playToneAsync(640, 30);
+        needsRedraw = true;
+      } else if (btn == B_LEFT) {
+        menuGameIndex = (menuGameIndex + 2) % 3;
+        menuAnimOffset = -228;
+        playToneAsync(640, 30);
+        needsRedraw = true;
+      } else if (btn == B_DOWN) {
+        menuRow = 1;
+        playToneAsync(540, 30);
+        needsRedraw = true;
+      } else if (btn == B_A) {
+        playToneAsync(1046, 70);
+        if (menuGameIndex == 0)      pendingGame = STATE_GAME_SIMON;
+        else if (menuGameIndex == 1) pendingGame = STATE_GAME_MEMORICE;
+        else                         pendingGame = STATE_GAME_WORM;
+        state = STATE_INSTRUCTIONS;
+        needsRedraw = true;
       }
-      playToneAsync(1046, 70);
-      if (menuIndex == 0)      { pendingGame = STATE_GAME_SIMON; state = STATE_INSTRUCTIONS; }
-      else if (menuIndex == 1) { pendingGame = STATE_GAME_MEMORICE; state = STATE_INSTRUCTIONS; }
-      else if (menuIndex == 2) { pendingGame = STATE_GAME_WORM; state = STATE_INSTRUCTIONS; }
-      else if (menuIndex == 3) { settingsIndex = 0; settingsReturn = OV_NONE; overlay = OV_SETTINGS; }
-      needsRedraw = true;
+    } else {
+      if (btn == B_LEFT || btn == B_RIGHT) {
+        menuSysIndex = 1 - menuSysIndex;
+        playToneAsync(600, 30);
+        needsRedraw = true;
+      } else if (btn == B_UP) {
+        menuRow = 0;
+        playToneAsync(640, 30);
+        needsRedraw = true;
+      } else if (btn == B_A) {
+        if (menuSysIndex == 0) {
+          settingsIndex = 0;
+          settingsReturn = OV_NONE;
+          overlay = OV_SETTINGS;
+          playToneAsync(880, 55);
+          needsRedraw = true;
+        } else {
+          lastSleepToggleMs = millis();
+          enterSleepMode();
+        }
+      }
     }
     return;
   }
@@ -1096,6 +1281,8 @@ void handleInput(ButtonId btn) {
     } else if (btn == B_B) {
       playToneAsync(400, 60);
       state = STATE_MENU;
+      menuRow = 0;
+      menuAnimOffset = 0;
       needsRedraw = true;
     }
     return;
@@ -1146,7 +1333,6 @@ void handleInput(ButtonId btn) {
       simonPlayerIdx++;
       if (simonPlayerIdx >= simonLen) {
         if (simonLen > simonBest) simonBest = simonLen;
-        // Desbloqueo progresivo de velocidad
         if (simonLen >= 4 && simonUnlockedMax < 1) simonUnlockedMax = 1;
         if (simonLen >= 6 && simonUnlockedMax < 2) simonUnlockedMax = 2;
         simonPhase = 2;
@@ -1162,7 +1348,7 @@ void handleInput(ButtonId btn) {
   else if (state == STATE_GAME_MEMORICE) {
     if ((memWin || memLoseReason > 0) && btn == B_A) {
       playToneAsync(880, 70);
-      if (memWin && memDiffIdx < 2) memDiffIdx++; // Avanza automáticamente a la recién desbloqueada
+      if (memWin && memDiffIdx < 2) memDiffIdx++;
       initMemorice();
       return;
     }
@@ -1254,7 +1440,6 @@ void handleInput(ButtonId btn) {
       for (int a = ateIdx; a < wormAppleCount - 1; a++) wormApples[a] = wormApples[a + 1];
       wormAppleCount--;
       if (wormAppleCount == 0) {
-        // Sonido especial de portal desbloqueado
         playToneAsync(1046, 60); playToneAsync(1568, 100);
       } else {
         playToneAsync(1320, 80);
@@ -1266,7 +1451,6 @@ void handleInput(ButtonId btn) {
     if (wormStepsLeft > 0) wormStepsLeft--;
     needsRedraw = true;
 
-    // Solo gana si llegó al portal Y ya comió todas las manzanas (wormAppleCount == 0)
     const WormLevelDef& lv = WORM_LEVELS[wormLvlIdx];
     if (nx == lv.portal.x && ny == lv.portal.y && wormAppleCount == 0) {
       if (wormLvlIdx + 1 > wormUnlockedMax && wormLvlIdx < 5) {
@@ -1291,6 +1475,16 @@ void updateSystem() {
   if (state == STATE_SLEEP) return;
 
   unsigned long now = millis();
+
+  // Animación suave del carrusel en Menú Principal
+  if (state == STATE_MENU && overlay == OV_NONE && menuAnimOffset != 0) {
+    if (menuAnimOffset > 0) {
+      menuAnimOffset = max(0, menuAnimOffset - 57);
+    } else {
+      menuAnimOffset = min(0, menuAnimOffset + 57);
+    }
+    needsRedraw = true;
+  }
 
   if (overlay != OV_NONE) {
     if (state == STATE_GAME_MEMORICE && memTimeLimit > 0) {
@@ -1432,8 +1626,7 @@ void renderFrame() {
   else if (overlay == OV_SETTINGS) drawSettingsOverlay();
   else if (overlay == OV_LEVEL_SELECT) drawLevelSelectOverlay();
 
-  // Volcado atómico del framebuffer completo a la pantalla ILI9341 (0% parpadeo)
-  spr.pushSprite(0, 0);
+  pushFullFrame();
 }
 
 // ============================================================================
@@ -1457,13 +1650,29 @@ void setup() {
 }
 
 void loop() {
-  ButtonId btn = pollButton();
-  if (btn != B_NONE) handleInput(btn);
+  unsigned long now = millis();
+  bool selHeld = (digitalRead(BTN_SELECT) == LOW);
+  bool staHeld = (digitalRead(BTN_START) == LOW);
 
+  // Si está suspendida, solo despierta presionando START solo (sin SELECT)
   if (state == STATE_SLEEP) {
+    if (staHeld && !selHeld && (now - lastSleepToggleMs > 600)) {
+      lastSleepToggleMs = now;
+      wakeFromSleepMode();
+    }
     delay(40);
     return;
   }
+
+  // Atajo SELECT + START simultáneo -> Suspender consola
+  if (state != STATE_BOOT && selHeld && staHeld && (now - lastSleepToggleMs > 500)) {
+    lastSleepToggleMs = now;
+    enterSleepMode();
+    return;
+  }
+
+  ButtonId btn = pollButton();
+  if (btn != B_NONE) handleInput(btn);
 
   updateSystem();
   renderFrame();
