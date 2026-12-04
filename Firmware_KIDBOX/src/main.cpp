@@ -1,8 +1,11 @@
 #include <Arduino.h>
 #include <TFT_eSPI.h>
 #include <I2S.h>
+#include <math.h>
 
-// --- PINES DE HARDWARE (Según ESPECIFICACION.md v1.0) ---
+// ============================================================================
+// 1. PINES DE HARDWARE (Actualizar aquí si cambian en la revisión de PCB)
+// ============================================================================
 #define TFT_BL_PIN 26
 
 #define BTN_UP     18
@@ -18,131 +21,1255 @@
 #define I2S_LRCK   21
 #define I2S_DOUT   22
 
-// --- INSTANCIAS ---
-TFT_eSPI tft = TFT_eSPI();
+// ============================================================================
+// 2. AUDIO DUAL-CORE (NÚCLEO 1) CON LÍMITE DE SEGURIDAD AL 80%
+// ============================================================================
+#define SAMPLE_RATE    44100
+#define MAX_16BIT      32767
+#define SAFE_VOL_CAP   0.80f
+#define MAX_SAFE_AMP   ((int16_t)(MAX_16BIT * SAFE_VOL_CAP)) // 26213 (~80%)
+
+struct ToneCmd {
+  uint16_t freq;       // 0 = silencio (pausa entre notas)
+  uint16_t durationMs;
+};
+
+#define AUDIO_QUEUE_SIZE 32
+volatile ToneCmd audioQueue[AUDIO_QUEUE_SIZE];
+volatile uint8_t aqHead = 0;
+volatile uint8_t aqTail = 0;
+volatile int volumenGlobal = 6; // Escala 0..10
+
+// Encola un tono sin bloquear el Núcleo 0
+void playToneAsync(uint16_t freq, uint16_t durationMs) {
+  uint8_t nextHead = (aqHead + 1) % AUDIO_QUEUE_SIZE;
+  if (nextHead == aqTail) return; // Cola llena
+  audioQueue[aqHead].freq = freq;
+  audioQueue[aqHead].durationMs = durationMs;
+  __dmb();
+  aqHead = nextHead;
+}
+
+void playBootJingle() {
+  playToneAsync(523, 100); playToneAsync(0, 25);
+  playToneAsync(659, 100); playToneAsync(0, 25);
+  playToneAsync(784, 100); playToneAsync(0, 25);
+  playToneAsync(1046, 220);
+}
+
+void playWinJingle() {
+  playToneAsync(523, 90);  playToneAsync(0, 25);
+  playToneAsync(659, 90);  playToneAsync(0, 25);
+  playToneAsync(784, 90);  playToneAsync(0, 25);
+  playToneAsync(1046, 220);
+}
+
 I2S i2s(OUTPUT);
 
-// --- VARIABLES GLOBALES ---
-enum Estado { MENU, JUEGO_1 };
-Estado estadoActual = MENU;
+void setup1() {
+  i2s.setBCLK(I2S_BCLK);
+  i2s.setDATA(I2S_DOUT);
+  i2s.setBitsPerSample(16);
+  i2s.begin(SAMPLE_RATE);
+}
 
-int opcionSeleccionada = 0;
-bool dibujado = false; // Control para no parpadear la pantalla
+void loop1() {
+  if (aqTail == aqHead) {
+    delay(2);
+    return;
+  }
 
-// Variables del Juego 1 (Cubo móvil)
-int jugadorX = 160;
-int jugadorY = 120;
+  ToneCmd cmd;
+  cmd.freq = audioQueue[aqTail].freq;
+  cmd.durationMs = audioQueue[aqTail].durationMs;
+  __dmb();
+  aqTail = (aqTail + 1) % AUDIO_QUEUE_SIZE;
 
-// --- FUNCIONES DE AUDIO ---
-void playTone(int freq, int duration_ms) {
-  int samples = (44100 * duration_ms) / 1000;
-  int half_period = 44100 / freq / 2;
-  int32_t sample_val = 5000; // Volumen moderado para probar con audífonos
-  
-  for (int i = 0; i < samples; i++) {
-    if ((i / half_period) % 2 == 0) {
-      i2s.write(sample_val); i2s.write(sample_val);
-    } else {
-      i2s.write(-sample_val); i2s.write(-sample_val);
+  int vol = volumenGlobal;
+  int totalSamples = (SAMPLE_RATE * cmd.durationMs) / 1000;
+
+  if (vol <= 0 || cmd.freq == 0) {
+    for (int i = 0; i < totalSamples; i++) {
+      i2s.write((int16_t)0);
+      i2s.write((int16_t)0);
     }
+    return;
+  }
+
+  int16_t amp = (int16_t)((MAX_SAFE_AMP / 10) * vol);
+  int period = SAMPLE_RATE / cmd.freq;
+  if (period < 2) period = 2;
+  int halfPeriod = period / 2;
+  int fadeSamples = SAMPLE_RATE / 200; // ~5 ms fade-in/out anti-clic
+  if (fadeSamples > totalSamples / 4) fadeSamples = totalSamples / 4;
+
+  for (int i = 0; i < totalSamples; i++) {
+    int16_t sample = ((i % period) < halfPeriod) ? amp : -amp;
+    if (fadeSamples > 0) {
+      if (i < fadeSamples) {
+        sample = (int16_t)((sample * i) / fadeSamples);
+      } else if (i > totalSamples - fadeSamples) {
+        sample = (int16_t)((sample * (totalSamples - i)) / fadeSamples);
+      }
+    }
+    i2s.write(sample); // Canal L
+    i2s.write(sample); // Canal R
   }
 }
 
-// --- LECTURA DE BOTONES CON ANTIRREBOTE BÁSICO ---
-bool isPressed(int pin) {
-  if (digitalRead(pin) == LOW) {
-    delay(150); // Antirrebote rústico
-    return true;
+// ============================================================================
+// 3. PANTALLA, COLORES Y BOTONES (NÚCLEO 0)
+// ============================================================================
+TFT_eSPI tft = TFT_eSPI();
+
+// Paleta idéntica al simulador (RGB565)
+uint16_t C_BLACK, C_NAVY, C_CARD, C_WHITE, C_GRAY, C_YELLOW, C_CYAN;
+uint16_t C_GREEN, C_DGREEN, C_LIME, C_RED, C_DRED, C_BLUE, C_DBLUE;
+uint16_t C_DYEL, C_PURPLE, C_ORANGE, C_BROWN, C_PINK;
+
+void initColors() {
+  C_BLACK  = tft.color565(12, 14, 20);
+  C_NAVY   = tft.color565(18, 32, 68);
+  C_CARD   = tft.color565(32, 42, 68);
+  C_WHITE  = tft.color565(245, 247, 250);
+  C_GRAY   = tft.color565(130, 140, 160);
+  C_YELLOW = tft.color565(255, 214, 10);
+  C_CYAN   = tft.color565(0, 212, 255);
+  C_GREEN  = tft.color565(46, 204, 113);
+  C_DGREEN = tft.color565(24, 106, 59);
+  C_LIME   = tft.color565(130, 224, 65);
+  C_RED    = tft.color565(231, 76, 60);
+  C_DRED   = tft.color565(120, 36, 28);
+  C_BLUE   = tft.color565(52, 152, 219);
+  C_DBLUE  = tft.color565(26, 76, 110);
+  C_DYEL   = tft.color565(130, 105, 5);
+  C_PURPLE = tft.color565(155, 89, 182);
+  C_ORANGE = tft.color565(243, 156, 18);
+  C_BROWN  = tft.color565(110, 72, 42);
+  C_PINK   = tft.color565(232, 67, 147);
+}
+
+enum ButtonId {
+  B_NONE = -1,
+  B_UP = 0, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_SELECT, B_START
+};
+
+const uint8_t BTN_PINS[8] = {
+  BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B, BTN_SELECT, BTN_START
+};
+bool btnLastState[8] = {true, true, true, true, true, true, true, true};
+unsigned long btnLastDebounce[8] = {0};
+
+ButtonId pollButton() {
+  unsigned long now = millis();
+  for (int i = 0; i < 8; i++) {
+    bool reading = digitalRead(BTN_PINS[i]);
+    if (reading != btnLastState[i] && (now - btnLastDebounce[i]) > 35) {
+      btnLastDebounce[i] = now;
+      btnLastState[i] = reading;
+      if (reading == LOW) {
+        return (ButtonId)i;
+      }
+    }
+  }
+  return B_NONE;
+}
+
+// ============================================================================
+// 4. ESTADOS Y VARIABLES DEL SISTEMA
+// ============================================================================
+enum AppState {
+  STATE_BOOT,
+  STATE_TITLE,
+  STATE_MENU,
+  STATE_INSTRUCTIONS,
+  STATE_GAME_SIMON,
+  STATE_GAME_MEMORICE,
+  STATE_GAME_WORM
+};
+
+enum OverlayState {
+  OV_NONE,
+  OV_PAUSE,
+  OV_CONTROLS,
+  OV_SETTINGS
+};
+
+AppState state = STATE_BOOT;
+OverlayState overlay = OV_NONE;
+OverlayState settingsReturn = OV_NONE;
+AppState pendingGame = STATE_GAME_SIMON;
+
+int brightness = 90; // 20..100 %
+bool langEN = false; // false = ES, true = EN
+bool needsRedraw = true;
+
+int menuIndex = 0;     // 0..3
+int pauseIndex = 0;    // 0..4
+int settingsIndex = 0; // 0..2
+
+unsigned long bootStartMs = 0;
+bool bootJingleSent = false;
+int lastBootStep = -1;
+bool lastTitleBlink = false;
+
+void applyBrightness() {
+  int pwm = map(brightness, 20, 100, 40, 255);
+  analogWrite(TFT_BL_PIN, pwm);
+}
+
+// ============================================================================
+// 5. JUEGO 1: NOTAS MUSICALES (SIMON SAYS)
+// ============================================================================
+const uint16_t SIMON_FREQS[4] = {523, 659, 784, 1046};
+const char* SIMON_DIRS[4]     = {"UP", "RIGHT", "DOWN", "LEFT"};
+const char* SIMON_NOTES[4]    = {"DO", "MI", "SOL", "DO+"};
+const int SIMON_X[4]          = {132, 196, 132, 68};
+const int SIMON_Y[4]          = {54, 109, 164, 109};
+
+uint8_t simonSeq[64];
+int simonLen = 0;
+int simonPlayerIdx = 0;
+int simonPhase = 0; // 0=SHOW, 1=INPUT, 2=SUCCESS_WAIT, 3=FAIL
+int simonShowIdx = 0;
+int simonActivePad = -1;
+unsigned long simonTimer = 0;
+int simonBest = 0;
+int simonSpeedIdx = 0; // 0=1X, 1=1.5X, 2=2X
+
+void initSimon() {
+  simonSeq[0] = random(0, 4);
+  simonLen = 1;
+  simonPlayerIdx = 0;
+  simonPhase = 0;
+  simonShowIdx = 0;
+  simonActivePad = -1;
+  simonTimer = millis() + 450;
+  overlay = OV_NONE;
+  needsRedraw = true;
+}
+
+// ============================================================================
+// 6. JUEGO 2: MEMORICE ESPACIAL (3 DIFICULTADES)
+// ============================================================================
+int memDiffIdx = 0; // 0=Fácil (4x2), 1=Medio (4x3, 15 movs), 2=Difícil (4x4, 20 movs, 50s)
+int memCols = 4, memRows = 2;
+uint8_t memCards[16];
+bool memMatched[16];
+int memFlipped[2];
+int memFlippedCount = 0;
+int memCursorX = 0, memCursorY = 0;
+int memMoves = 0;
+int memMaxMoves = 0; // 0 = ilimitado
+int memTimeLimit = 0; // 0 = ilimitado
+unsigned long memStartMs = 0;
+unsigned long memCheckTimer = 0;
+int memLastSecShown = -1;
+bool memWin = false;
+int memLoseReason = 0; // 0=none, 1=MOVES, 2=TIME
+
+void initMemorice() {
+  if (memDiffIdx == 0)      { memCols = 4; memRows = 2; memMaxMoves = 0;  memTimeLimit = 0;  }
+  else if (memDiffIdx == 1) { memCols = 4; memRows = 3; memMaxMoves = 15; memTimeLimit = 0;  }
+  else                      { memCols = 4; memRows = 4; memMaxMoves = 20; memTimeLimit = 50; }
+
+  int total = memCols * memRows;
+  int pairs = total / 2;
+  for (int i = 0; i < pairs; i++) {
+    memCards[i * 2] = i;
+    memCards[i * 2 + 1] = i;
+  }
+  for (int i = total - 1; i > 0; i--) {
+    int j = random(0, i + 1);
+    uint8_t tmp = memCards[i];
+    memCards[i] = memCards[j];
+    memCards[j] = tmp;
+  }
+  for (int i = 0; i < 16; i++) memMatched[i] = false;
+
+  memFlippedCount = 0;
+  memCursorX = 0;
+  memCursorY = 0;
+  memMoves = 0;
+  memStartMs = millis();
+  memLastSecShown = -1;
+  memWin = false;
+  memLoseReason = 0;
+  overlay = OV_NONE;
+  needsRedraw = true;
+}
+
+// ============================================================================
+// 7. JUEGO 3: APPLE WORM (6 NIVELES)
+// ============================================================================
+struct Pt { int8_t x, y; };
+
+struct WormLevelDef {
+  const char* nameES;
+  const char* nameEN;
+  int maxSteps; // -1 = libre
+  uint8_t wormLen;
+  Pt worm[3];
+  uint8_t appleCount;
+  Pt apples[3];
+  Pt portal;
+  uint8_t wallCount;
+  Pt walls[32];
+};
+
+const WormLevelDef WORM_LEVELS[6] = {
+  {
+    "El Escalon", "The Step", -1,
+    3, {{4,6},{3,6},{2,6}},
+    1, {{7,6},{0,0},{0,0}},
+    {12,5},
+    16, {{1,7},{2,7},{3,7},{4,7},{5,7},{6,7},{7,7},{8,7},{9,7},{10,7},{11,7},{12,7},{13,7},{11,6},{12,6},{13,6}}
+  },
+  {
+    "El Puente", "The Bridge", -1,
+    3, {{4,6},{3,6},{2,6}},
+    1, {{5,6},{0,0},{0,0}},
+    {12,6},
+    11, {{1,7},{2,7},{3,7},{4,7},{5,7},{9,7},{10,7},{11,7},{12,7},{13,7},{14,7}}
+  },
+  {
+    "Subida Alta", "High Climb", -1,
+    3, {{4,7},{3,7},{2,7}},
+    2, {{6,7},{8,7},{0,0}},
+    {12,4},
+    25, {{1,8},{2,8},{3,8},{4,8},{5,8},{6,8},{7,8},{8,8},{9,8},{10,8},{11,8},{12,8},{13,8},
+         {10,5},{11,5},{12,5},{13,5},{10,6},{11,6},{12,6},{13,6},{10,7},{11,7},{12,7},{13,7}}
+  },
+  {
+    "El Barranco", "The Canyon", 24,
+    3, {{3,4},{2,4},{1,4}},
+    2, {{7,7},{10,7},{0,0}},
+    {13,4},
+    32, {{1,5},{2,5},{3,5},{4,5},{1,6},{2,6},{3,6},{4,6},{1,7},{2,7},{3,7},{4,7},{1,8},{2,8},{3,8},{4,8},
+         {5,8},{6,8},{7,8},{8,8},{9,8},{10,8},{11,8},{12,8},{13,8},{14,8},
+         {12,5},{13,5},{14,5},{12,6},{13,6},{14,6}}
+  },
+  {
+    "Islas Flotantes", "Floating Isles", 18,
+    3, {{3,4},{2,4},{1,4}},
+    2, {{5,4},{8,4},{0,0}},
+    {13,4},
+    9, {{1,5},{2,5},{3,5},{4,5},{5,5},{8,5},{12,5},{13,5},{14,5}}
+  },
+  {
+    "La Escalera", "The Staircase", 22,
+    3, {{3,7},{2,7},{1,7}},
+    3, {{5,7},{7,6},{10,5}},
+    {13,4},
+    23, {{1,8},{2,8},{3,8},{4,8},{5,8},{6,8},{7,8},{8,8},{9,8},{10,8},{11,8},{12,8},{13,8},{14,8},
+         {6,7},{7,7},{8,7},{9,6},{10,6},{11,6},{12,5},{13,5},{14,5}}
+  }
+};
+
+int wormLvlIdx = 0;
+Pt wormBody[16];
+int wormLen = 3;
+Pt wormApples[3];
+int wormAppleCount = 0;
+int wormStepsLeft = -1;
+int wormStatus = 0; // 0=PLAY, 1=FALLING, 2=LEVEL_CLEAR, 3=ALL_CLEAR, 4=OUT_OF_STEPS
+unsigned long wormFallTimer = 0;
+
+void initWormLevel(int idx) {
+  wormLvlIdx = idx % 6;
+  const WormLevelDef& lv = WORM_LEVELS[wormLvlIdx];
+  wormLen = lv.wormLen;
+  for (int i = 0; i < wormLen; i++) wormBody[i] = lv.worm[i];
+  wormAppleCount = lv.appleCount;
+  for (int i = 0; i < wormAppleCount; i++) wormApples[i] = lv.apples[i];
+  wormStepsLeft = lv.maxSteps;
+  wormStatus = 0;
+  overlay = OV_NONE;
+  needsRedraw = true;
+}
+
+bool isWormWall(int x, int y) {
+  const WormLevelDef& lv = WORM_LEVELS[wormLvlIdx];
+  for (int i = 0; i < lv.wallCount; i++) {
+    if (lv.walls[i].x == x && lv.walls[i].y == y) return true;
   }
   return false;
 }
 
-void setup() {
-  // 1. Configurar botones con Pull-Up interno
-  int botones[] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B, BTN_SELECT, BTN_START};
-  for (int i = 0; i < 8; i++) {
-    pinMode(botones[i], INPUT_PULLUP);
+bool isWormSupported() {
+  for (int i = 0; i < wormLen; i++) {
+    int cx = wormBody[i].x;
+    int cy = wormBody[i].y + 1;
+    if (isWormWall(cx, cy)) return true;
+    for (int a = 0; a < wormAppleCount; a++) {
+      if (wormApples[a].x == cx && wormApples[a].y == cy) return true;
+    }
   }
-
-  // 2. Inicializar Pantalla
-  pinMode(TFT_BL_PIN, OUTPUT);
-  analogWrite(TFT_BL_PIN, 180); // Brillo inicial
-  
-  tft.init();
-  tft.setRotation(3); // Orientación horizontal
-  
-  // 3. Inicializar Audio (DAC I2S)
-  i2s.setBCLK(I2S_BCLK);
-  i2s.setDATA(I2S_DOUT);
-  i2s.setBitsPerSample(16);
-  i2s.begin(44100);
-
-  // Sonido de inicio (Boot)
-  playTone(880, 100);
-  playTone(1760, 150);
+  return false;
 }
 
-// --- LÓGICA DEL MENÚ ---
-void loopMenu() {
-  if (!dibujado) {
-    tft.fillScreen(TFT_NAVY);
-    tft.setTextColor(TFT_WHITE);
-    tft.setTextSize(3);
-    tft.setCursor(100, 30);
-    tft.print("KIDBOX");
-    
-    tft.setTextSize(2);
-    String opciones[3] = {"1. Cubo Loco", "2. Juego 2", "3. Juego 3"};
-    
-    for (int i = 0; i < 3; i++) {
-      if (i == opcionSeleccionada) {
-        tft.setTextColor(TFT_YELLOW);
-        tft.print("-> ");
+void restartCurrentGame() {
+  if (state == STATE_GAME_SIMON) initSimon();
+  else if (state == STATE_GAME_MEMORICE) initMemorice();
+  else if (state == STATE_GAME_WORM) initWormLevel(wormLvlIdx);
+}
+
+// ============================================================================
+// 8. FUNCIONES DE DIBUJO (320x240)
+// ============================================================================
+void drawCentered(const char* txt, int x, int y, uint16_t color, uint8_t size) {
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextSize(size);
+  tft.setTextColor(color);
+  tft.drawString(txt, x, y);
+}
+
+void drawLeft(const char* txt, int x, int y, uint16_t color, uint8_t size) {
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextSize(size);
+  tft.setTextColor(color);
+  tft.drawString(txt, x, y);
+}
+
+void drawShapeIcon(int shapeId, int cx, int cy, int size, uint16_t col) {
+  int r = size / 2;
+  switch (shapeId) {
+    case 0: // Círculo
+      tft.fillCircle(cx, cy, r, col);
+      tft.drawCircle(cx, cy, r, C_WHITE);
+      break;
+    case 1: // Triángulo
+      tft.fillTriangle(cx, cy - r, cx - r, cy + r, cx + r, cy + r, col);
+      tft.drawTriangle(cx, cy - r, cx - r, cy + r, cx + r, cy + r, C_WHITE);
+      break;
+    case 2: // Rombo
+      tft.fillTriangle(cx, cy - r, cx + r, cy, cx - r, cy, col);
+      tft.fillTriangle(cx, cy + r, cx + r, cy, cx - r, cy, col);
+      tft.drawLine(cx, cy - r, cx + r, cy, C_WHITE);
+      tft.drawLine(cx + r, cy, cx, cy + r, C_WHITE);
+      tft.drawLine(cx, cy + r, cx - r, cy, C_WHITE);
+      tft.drawLine(cx - r, cy, cx, cy - r, C_WHITE);
+      break;
+    case 3: { // Cruz
+      int t = max(4, r / 2);
+      tft.fillRect(cx - t / 2, cy - r, t, r * 2, col);
+      tft.fillRect(cx - r, cy - t / 2, r * 2, t, col);
+      break;
+    }
+    case 4: // Estrella (2 triángulos invertidos)
+      tft.fillTriangle(cx, cy - r, cx - r + 2, cy + r / 2, cx + r - 2, cy + r / 2, col);
+      tft.fillTriangle(cx, cy + r, cx - r + 2, cy - r / 2, cx + r - 2, cy - r / 2, col);
+      break;
+    case 5: // Cuadrado doble
+      tft.fillRoundRect(cx - r, cy - r, r * 2, r * 2, 3, col);
+      tft.drawRect(cx - r + 3, cy - r + 3, (r - 3) * 2, (r - 3) * 2, C_WHITE);
+      break;
+    case 6: // Hexágono
+      tft.fillRect(cx - r / 2, cy - r, r, r * 2, col);
+      tft.fillTriangle(cx - r / 2, cy - r, cx - r, cy, cx - r / 2, cy + r, col);
+      tft.fillTriangle(cx + r / 2, cy - r, cx + r, cy, cx + r / 2, cy + r, col);
+      break;
+    case 7: // Reloj de arena
+      tft.fillTriangle(cx - r, cy - r, cx + r, cy - r, cx, cy, col);
+      tft.fillTriangle(cx, cy, cx - r, cy + r, cx + r, cy + r, col);
+      break;
+  }
+}
+
+void drawBoot(int stepPct) {
+  tft.fillScreen(C_NAVY);
+  const char* letters[6] = {"K", "I", "D", "B", "O", "X"};
+  uint16_t cols[6] = {C_RED, C_YELLOW, C_GREEN, C_CYAN, C_ORANGE, C_PURPLE};
+  for (int i = 0; i < 6; i++) {
+    int bx = 74 + i * 29;
+    tft.fillRoundRect(bx - 12, 72, 24, 34, 4, C_CARD);
+    drawCentered(letters[i], bx, 89, cols[i], 3);
+  }
+  tft.fillRoundRect(70, 146, 180, 10, 5, C_CARD);
+  tft.fillRoundRect(72, 148, (176 * stepPct) / 100, 6, 3, C_CYAN);
+  drawCentered("v1.0  |  MAX AUDIO CAP 80%", 160, 174, C_GRAY, 1);
+}
+
+void drawTitle(bool blinkOn) {
+  tft.fillScreen(C_NAVY);
+  tft.drawRoundRect(10, 10, 300, 220, 10, C_CYAN);
+
+  const char* letters[6] = {"K", "I", "D", "B", "O", "X"};
+  uint16_t cols[6] = {C_RED, C_YELLOW, C_GREEN, C_CYAN, C_ORANGE, C_PURPLE};
+  for (int i = 0; i < 6; i++) {
+    int bx = 76 + i * 33;
+    tft.fillRoundRect(bx - 14, 52, 28, 40, 5, C_CARD);
+    tft.drawRoundRect(bx - 14, 52, 28, 40, 5, cols[i]);
+    drawCentered(letters[i], bx, 72, cols[i], 3);
+  }
+
+  drawCentered(langEN ? "PORTABLE COGNITIVE CONSOLE" : "CONSOLA COGNITIVA PORTATIL", 160, 110, C_CYAN, 1);
+
+  if (blinkOn) {
+    tft.fillRoundRect(26, 144, 268, 28, 6, C_CARD);
+    tft.drawRoundRect(26, 144, 268, 28, 6, C_YELLOW);
+    drawCentered(langEN ? "PRESS START TO CONTINUE" : "PULSA START PARA CONTINUAR", 160, 158, C_YELLOW, 1);
+  }
+  drawCentered("START = Boton Fisico", 160, 204, C_GRAY, 1);
+}
+
+void drawMenu() {
+  tft.fillScreen(C_BLACK);
+  tft.fillRect(0, 0, 320, 32, C_NAVY);
+  drawLeft("KIDBOX", 12, 8, C_CYAN, 2);
+  drawLeft(langEN ? "MAIN MENU" : "MENU PRINCIPAL", 215, 11, C_WHITE, 1);
+  tft.drawFastHLine(0, 32, 320, C_CYAN);
+
+  const char* titlesES[4] = {"1. Notas Musicales", "2. Memorice", "3. Apple Worm", "4. Ajustes"};
+  const char* titlesEN[4] = {"1. Musical Notes", "2. Memory Match", "3. Apple Worm", "4. Settings"};
+  const char* subsES[4]   = {"Memoria auditiva y secuencia", "Memoria visual y atencion", "Logica y planificacion espacial", "Volumen, brillo e idioma"};
+  const char* subsEN[4]   = {"Auditory & sequence memory", "Visual memory & focus", "Spatial logic & planning", "Volume, brightness & language"};
+  uint16_t accents[4]     = {C_CYAN, C_GREEN, C_LIME, C_ORANGE};
+
+  for (int i = 0; i < 4; i++) {
+    int y = 40 + i * 44;
+    bool sel = (menuIndex == i);
+    tft.fillRoundRect(16, y, 288, 38, 6, sel ? C_CARD : tft.color565(20, 24, 34));
+    tft.drawRoundRect(16, y, 288, 38, 6, sel ? C_YELLOW : tft.color565(55, 65, 85));
+
+    char buf[40];
+    snprintf(buf, sizeof(buf), "%s%s", sel ? "> " : "  ", langEN ? titlesEN[i] : titlesES[i]);
+    drawLeft(buf, 24, y + 6, sel ? C_YELLOW : C_WHITE, 2);
+    drawLeft(langEN ? subsEN[i] : subsES[i], 38, y + 24, sel ? accents[i] : C_GRAY, 1);
+  }
+  drawCentered(langEN ? "D-Pad: Select  |  A: Enter" : "Cruceta: Elegir  |  A: Entrar", 160, 226, C_GRAY, 1);
+}
+
+void drawGameGuideCard(AppState targetGame, const char* footer) {
+  tft.fillRoundRect(14, 14, 292, 212, 8, C_NAVY);
+  tft.drawRoundRect(14, 14, 292, 212, 8, C_CYAN);
+
+  const char* title = "";
+  const char* l[7];
+
+  if (targetGame == STATE_GAME_SIMON) {
+    title = langEN ? "1. Musical Notes" : "1. Notas Musicales";
+    if (langEN) {
+      l[0]="1. Watch and listen to the pads."; l[1]="2. Repeat the sequence in order."; l[2]="3. Each round adds a new note."; l[3]="";
+      l[4]="D-Pad: Choose color / note"; l[5]="SELECT: Speed (1X / 1.5X / 2X)"; l[6]="START: Pause Menu";
+    } else {
+      l[0]="1. Observa y escucha las luces."; l[1]="2. Repite la secuencia en orden."; l[2]="3. Cada ronda suma una nota."; l[3]="";
+      l[4]="Cruceta: Elegir color / nota"; l[5]="SELECT: Velocidad (1X/1.5X/2X)"; l[6]="START: Menu de Pausa";
+    }
+  } else if (targetGame == STATE_GAME_MEMORICE) {
+    title = langEN ? "2. Memory Match" : "2. Memorice";
+    if (langEN) {
+      l[0]="1. Match all identical pairs."; l[1]="2. Easy: 4x2 | Med: 4x3 moves"; l[2]="3. Hard: 4x4 timed + limited moves."; l[3]="";
+      l[4]="D-Pad: Cursor  |  A: Flip card"; l[5]="SELECT: Change difficulty"; l[6]="START: Pause Menu";
+    } else {
+      l[0]="1. Encuentra los pares iguales."; l[1]="2. Facil: 4x2 | Medio: 4x3 movs"; l[2]="3. Dificil: 4x4 con tiempo y movs."; l[3]="";
+      l[4]="Cruceta: Cursor  |  A: Voltear"; l[5]="SELECT: Cambiar dificultad"; l[6]="START: Menu de Pausa";
+    }
+  } else {
+    title = "3. Apple Worm";
+    if (langEN) {
+      l[0]="1. Eat apples to grow longer."; l[1]="2. Bridge gaps to reach portal."; l[2]="3. Levels 4-6 have a step limit."; l[3]="";
+      l[4]="D-Pad: Move worm"; l[5]="SELECT: Switch level (1-6)"; l[6]="START: Pause Menu";
+    } else {
+      l[0]="1. Come manzanas para crecer."; l[1]="2. Cruza barrancos hacia el portal."; l[2]="3. Niveles 4-6 tienen limite pasos."; l[3]="";
+      l[4]="Cruceta: Mover gusano"; l[5]="SELECT: Cambiar nivel (1-6)"; l[6]="START: Menu de Pausa";
+    }
+  }
+
+  drawCentered(title, 160, 32, C_YELLOW, 2);
+  for (int i = 0; i < 7; i++) {
+    drawLeft(l[i], 26, 54 + i * 17, (i >= 4) ? C_CYAN : C_WHITE, 1);
+  }
+  drawCentered(footer, 160, 206, C_GREEN, 1);
+}
+
+void drawSimon() {
+  tft.fillScreen(C_BLACK);
+  tft.fillRect(0, 0, 320, 26, C_NAVY);
+
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%s: %d", langEN ? "ROUND" : "RONDA", simonLen);
+  drawLeft(buf, 10, 8, C_YELLOW, 1);
+
+  const char* spdTxt[3] = {"1X", "1.5X", "2X"};
+  snprintf(buf, sizeof(buf), "VEL:%s", spdTxt[simonSpeedIdx]);
+  drawLeft(buf, 132, 8, C_ORANGE, 1);
+
+  snprintf(buf, sizeof(buf), "%s: %d", langEN ? "BEST" : "RECORD", simonBest);
+  drawLeft(buf, 232, 8, C_CYAN, 1);
+
+  uint16_t mcol = C_CYAN;
+  if (simonPhase == 0) {
+    snprintf(buf, sizeof(buf), "%s", langEN ? "Watch the sequence..." : "Observa la secuencia...");
+  } else if (simonPhase == 1) {
+    snprintf(buf, sizeof(buf), "%s (%d/%d)", langEN ? "Your turn" : "Tu turno", simonPlayerIdx, simonLen);
+    mcol = C_GREEN;
+  } else if (simonPhase == 2) {
+    snprintf(buf, sizeof(buf), "%s", langEN ? "Awesome!" : "Excelente!");
+    mcol = C_YELLOW;
+  } else {
+    snprintf(buf, sizeof(buf), "%s", langEN ? "Oops! Press A to retry" : "Ups! Pulsa A para reintentar");
+    mcol = C_RED;
+  }
+  drawCentered(buf, 160, 38, mcol, 1);
+
+  uint16_t onCols[4]  = {C_RED, C_GREEN, C_BLUE, C_YELLOW};
+  uint16_t offCols[4] = {C_DRED, C_DGREEN, C_DBLUE, C_DYEL};
+
+  for (int i = 0; i < 4; i++) {
+    bool lit = (simonActivePad == i);
+    tft.fillRoundRect(SIMON_X[i], SIMON_Y[i], 56, 46, 8, lit ? onCols[i] : offCols[i]);
+    tft.drawRoundRect(SIMON_X[i], SIMON_Y[i], 56, 46, 8, lit ? C_WHITE : C_GRAY);
+    drawCentered(SIMON_DIRS[i], SIMON_X[i] + 28, SIMON_Y[i] + 15, C_WHITE, 1);
+    drawCentered(SIMON_NOTES[i], SIMON_X[i] + 28, SIMON_Y[i] + 31, C_WHITE, 1);
+  }
+  drawCentered("SELECT: Velocidad  |  START: Pausa", 160, 226, C_GRAY, 1);
+}
+
+void drawMemorice() {
+  tft.fillScreen(C_BLACK);
+  tft.fillRect(0, 0, 320, 26, C_NAVY);
+
+  const char* diffES[3] = {"FACIL", "MEDIO", "DIFICIL"};
+  const char* diffEN[3] = {"EASY", "MEDIUM", "HARD"};
+  drawLeft(langEN ? diffEN[memDiffIdx] : diffES[memDiffIdx], 10, 8, C_CYAN, 1);
+
+  char buf[32];
+  if (memMaxMoves > 0) snprintf(buf, sizeof(buf), "MOVS:%d/%d", memMoves, memMaxMoves);
+  else                 snprintf(buf, sizeof(buf), "MOVS:%d", memMoves);
+  drawLeft(buf, 115, 8, C_YELLOW, 1);
+
+  if (memTimeLimit > 0) {
+    int elapsed = (millis() - memStartMs) / 1000;
+    int rem = max(0, memTimeLimit - elapsed);
+    snprintf(buf, sizeof(buf), "T:%ds", rem);
+    drawLeft(buf, 260, 8, rem <= 10 ? C_RED : C_GREEN, 1);
+  } else {
+    int matchedPairs = 0;
+    for (int i = 0; i < memCols * memRows; i++) if (memMatched[i]) matchedPairs++;
+    snprintf(buf, sizeof(buf), "%d/%d", matchedPairs / 2, (memCols * memRows) / 2);
+    drawLeft(buf, 275, 8, C_GREEN, 1);
+  }
+
+  uint16_t shapeCols[8] = {C_RED, C_CYAN, C_YELLOW, C_GREEN, C_PURPLE, C_ORANGE, C_PINK, C_LIME};
+  int cw = 58, ch = 52, gx = 10, gy = 8;
+  if (memRows == 2)      { cw = 60; ch = 74; gx = 10; gy = 14; }
+  else if (memRows == 4) { cw = 58; ch = 40; gx = 8;  gy = 5;  }
+
+  int gridW = memCols * cw + (memCols - 1) * gx;
+  int gridH = memRows * ch + (memRows - 1) * gy;
+  int sx = (320 - gridW) / 2;
+  int sy = 28 + (192 - gridH) / 2;
+
+  for (int r = 0; r < memRows; r++) {
+    for (int c = 0; c < memCols; c++) {
+      int idx = r * memCols + c;
+      int x = sx + c * (cw + gx);
+      int y = sy + r * (ch + gy);
+      bool rev = memMatched[idx] || (memFlippedCount > 0 && memFlipped[0] == idx) || (memFlippedCount > 1 && memFlipped[1] == idx);
+
+      if (rev) {
+        tft.fillRoundRect(x, y, cw, ch, 5, memMatched[idx] ? tft.color565(30, 55, 45) : C_CARD);
+        tft.drawRoundRect(x, y, cw, ch, 5, memMatched[idx] ? C_GREEN : C_CYAN);
+        drawShapeIcon(memCards[idx], x + cw / 2, y + ch / 2, (memRows == 4) ? 20 : 26, shapeCols[memCards[idx]]);
       } else {
-        tft.setTextColor(TFT_WHITE);
-        tft.print("   ");
+        tft.fillRoundRect(x, y, cw, ch, 5, C_NAVY);
+        tft.drawRoundRect(x, y, cw, ch, 5, C_BLUE);
+        drawCentered("?", x + cw / 2, y + ch / 2, C_GRAY, 2);
       }
-      tft.setCursor(60, 90 + (i * 35));
-      tft.println(opciones[i]);
+
+      if (c == memCursorX && r == memCursorY && !memWin && memLoseReason == 0) {
+        tft.drawRoundRect(x - 2, y - 2, cw + 4, ch + 4, 6, C_YELLOW);
+      }
     }
-    dibujado = true;
   }
 
-  // Navegación
-  if (isPressed(BTN_DOWN)) {
-    opcionSeleccionada = (opcionSeleccionada + 1) % 3;
-    playTone(600, 50); // Bip de interfaz
-    dibujado = false;
+  if (memWin || memLoseReason > 0) {
+    tft.fillRoundRect(35, 86, 250, 68, 8, tft.color565(15, 25, 40));
+    uint16_t bc = memWin ? C_YELLOW : C_RED;
+    tft.drawRoundRect(35, 86, 250, 68, 8, bc);
+    const char* msg = memWin ? (langEN ? "BOARD CLEARED!" : "TABLERO COMPLETADO!")
+                             : (memLoseReason == 1 ? (langEN ? "OUT OF MOVES!" : "SIN MOVIMIENTOS!")
+                                                   : (langEN ? "TIME'S UP!" : "TIEMPO AGOTADO!"));
+    drawCentered(msg, 160, 108, bc, 2);
+    drawCentered(langEN ? "Press A to continue" : "Pulsa A para continuar", 160, 134, C_WHITE, 1);
   }
-  if (isPressed(BTN_UP)) {
-    opcionSeleccionada = (opcionSeleccionada + 2) % 3;
-    playTone(600, 50);
-    dibujado = false;
+  drawCentered("SELECT: Dificultad  |  START: Pausa", 160, 226, C_GRAY, 1);
+}
+
+void drawWorm() {
+  tft.fillScreen(C_BLACK);
+  tft.fillRect(0, 0, 320, 26, C_NAVY);
+
+  const WormLevelDef& lv = WORM_LEVELS[wormLvlIdx];
+  char buf[40];
+  snprintf(buf, sizeof(buf), "%s %d/6: %s", langEN ? "LVL" : "NIVEL", wormLvlIdx + 1, langEN ? lv.nameEN : lv.nameES);
+  drawLeft(buf, 10, 8, C_YELLOW, 1);
+
+  if (wormStepsLeft >= 0) {
+    snprintf(buf, sizeof(buf), "%s:%d", langEN ? "STEPS" : "PASOS", wormStepsLeft);
+    drawLeft(buf, 242, 8, wormStepsLeft <= 5 ? C_RED : C_ORANGE, 1);
+  } else {
+    snprintf(buf, sizeof(buf), "LEN:%d", wormLen);
+    drawLeft(buf, 260, 8, C_LIME, 1);
   }
-  if (isPressed(BTN_A)) {
-    playTone(1200, 100); // Sonido de confirmación
-    if (opcionSeleccionada == 0) {
-      estadoActual = JUEGO_1;
-      jugadorX = 160; jugadorY = 120; // Resetear posición
-      tft.fillScreen(TFT_BLACK);
+
+  int cell = 18, ox = 16, oy = 32;
+  tft.fillRect(ox, oy, 16 * cell, 10 * cell, tft.color565(18, 22, 32));
+  for (int c = 0; c <= 16; c++) tft.drawFastVLine(ox + c * cell, oy, 10 * cell, tft.color565(26, 32, 46));
+  for (int r = 0; r <= 10; r++) tft.drawFastHLine(ox, oy + r * cell, 16 * cell, tft.color565(26, 32, 46));
+
+  // Muros
+  for (int i = 0; i < lv.wallCount; i++) {
+    int wx = ox + lv.walls[i].x * cell + 1;
+    int wy = oy + lv.walls[i].y * cell + 1;
+    tft.fillRoundRect(wx, wy, cell - 2, cell - 2, 3, C_BROWN);
+    tft.fillRect(wx, wy, cell - 2, 4, C_GREEN);
+  }
+
+  // Portal
+  int pcx = ox + lv.portal.x * cell + cell / 2;
+  int pcy = oy + lv.portal.y * cell + cell / 2;
+  tft.drawCircle(pcx, pcy, 7, C_CYAN);
+  tft.fillCircle(pcx, pcy, 4, C_BLUE);
+
+  // Manzanas
+  for (int i = 0; i < wormAppleCount; i++) {
+    int acx = ox + wormApples[i].x * cell + cell / 2;
+    int acy = oy + wormApples[i].y * cell + cell / 2;
+    tft.fillCircle(acx, acy + 1, 6, C_RED);
+    tft.fillRect(acx - 1, acy - 7, 3, 4, C_GREEN);
+  }
+
+  // Gusano
+  for (int i = 0; i < wormLen; i++) {
+    int sx = ox + wormBody[i].x * cell + 2;
+    int sy = oy + wormBody[i].y * cell + 2;
+    tft.fillRoundRect(sx, sy, cell - 4, cell - 4, 4, (i == 0) ? C_LIME : C_GREEN);
+    if (i == 0) {
+      tft.fillCircle(sx + 4, sy + 5, 2, C_WHITE);
+      tft.fillCircle(sx + 10, sy + 5, 2, C_WHITE);
+      tft.drawPixel(sx + 4, sy + 5, C_BLACK);
+      tft.drawPixel(sx + 10, sy + 5, C_BLACK);
     }
-    dibujado = false;
+  }
+
+  if (wormStatus >= 2) {
+    tft.fillRoundRect(35, 86, 250, 68, 8, tft.color565(15, 25, 40));
+    uint16_t bc = (wormStatus == 4) ? C_RED : C_YELLOW;
+    tft.drawRoundRect(35, 86, 250, 68, 8, bc);
+    const char* msg = (wormStatus == 3) ? (langEN ? "ALL LEVELS CLEARED!" : "JUEGO COMPLETADO!")
+                    : (wormStatus == 2) ? (langEN ? "LEVEL CLEARED!" : "NIVEL COMPLETADO!")
+                                        : (langEN ? "OUT OF STEPS!" : "SIN ENERGIA!");
+    drawCentered(msg, 160, 108, bc, 2);
+    drawCentered(langEN ? "Press A to continue" : "Pulsa A para continuar", 160, 134, C_WHITE, 1);
+  }
+  drawCentered("SELECT: Cambiar Nivel  |  START: Pausa", 160, 226, C_GRAY, 1);
+}
+
+void drawPauseOverlay() {
+  tft.fillRoundRect(46, 24, 228, 192, 8, C_NAVY);
+  tft.drawRoundRect(46, 24, 228, 192, 8, C_YELLOW);
+  drawCentered(langEN ? "PAUSED" : "PAUSA", 160, 44, C_YELLOW, 2);
+
+  const char* optsES[5] = {"Continuar", "Reiniciar Nivel", "Controles", "Ajustes", "Salir al Menu"};
+  const char* optsEN[5] = {"Resume", "Restart Level", "Controls", "Settings", "Exit to Menu"};
+
+  for (int i = 0; i < 5; i++) {
+    int y = 66 + i * 28;
+    bool sel = (pauseIndex == i);
+    if (sel) {
+      tft.fillRoundRect(60, y - 3, 200, 23, 5, C_CARD);
+      tft.drawRoundRect(60, y - 3, 200, 23, 5, C_CYAN);
+    }
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%s%s", sel ? "> " : "  ", langEN ? optsEN[i] : optsES[i]);
+    drawLeft(buf, 68, y + 1, sel ? C_YELLOW : C_WHITE, 2);
   }
 }
 
-// --- LÓGICA JUEGO 1 ---
-void loopJuego1() {
-  // Borrar posición anterior dibujando un cuadrado negro encima
-  tft.fillRect(jugadorX, jugadorY, 20, 20, TFT_BLACK);
+void drawSettingsOverlay() {
+  tft.fillRoundRect(24, 24, 272, 192, 8, C_NAVY);
+  tft.drawRoundRect(24, 24, 272, 192, 8, C_CYAN);
+  drawCentered(langEN ? "SYSTEM SETTINGS" : "AJUSTES DEL SISTEMA", 160, 42, C_YELLOW, 2);
 
-  // Mover jugador leyendo pines directamente para mayor fluidez
-  if (digitalRead(BTN_UP) == LOW)    jugadorY -= 3;
-  if (digitalRead(BTN_DOWN) == LOW)  jugadorY += 3;
-  if (digitalRead(BTN_LEFT) == LOW)  jugadorX -= 3;
-  if (digitalRead(BTN_RIGHT) == LOW) jugadorX += 3;
+  char buf[32];
+  // 0: Volumen
+  int y0 = 64;
+  tft.fillRoundRect(36, y0, 248, 36, 5, (settingsIndex == 0) ? C_CARD : tft.color565(20, 28, 52));
+  snprintf(buf, sizeof(buf), "%s%s", (settingsIndex == 0) ? "> " : "  ", langEN ? "Volume:" : "Volumen:");
+  drawLeft(buf, 44, y0 + 5, (settingsIndex == 0) ? C_YELLOW : C_WHITE, 1);
+  snprintf(buf, sizeof(buf), "%d/10 (Cap %d%%)", volumenGlobal, (volumenGlobal * 80) / 10);
+  drawLeft(buf, 180, y0 + 5, volumenGlobal > 0 ? C_GREEN : C_RED, 1);
+  for (int b = 0; b < 10; b++) {
+    tft.fillRoundRect(48 + b * 22, y0 + 21, 18, 8, 2, (b < volumenGlobal) ? C_GREEN : tft.color565(45, 55, 75));
+  }
 
-  // Límites de pantalla (Resolución ILI9341 es 320x240)
-  if (jugadorX < 0) jugadorX = 0;
-  if (jugadorX > 300) jugadorX = 300;
-  if (jugadorY < 0) jugadorY = 0;
-  if (jugadorY > 220) jugadorY = 220;
+  // 1: Brillo
+  int y1 = 106;
+  tft.fillRoundRect(36, y1, 248, 36, 5, (settingsIndex == 1) ? C_CARD : tft.color565(20, 28, 52));
+  snprintf(buf, sizeof(buf), "%s%s", (settingsIndex == 1) ? "> " : "  ", langEN ? "Brightness:" : "Brillo:");
+  drawLeft(buf, 44, y1 + 5, (settingsIndex == 1) ? C_YELLOW : C_WHITE, 1);
+  snprintf(buf, sizeof(buf), "%d%%", brightness);
+  drawLeft(buf, 240, y1 + 5, C_CYAN, 1);
+  for (int b = 0; b < 10; b++) {
+    tft.fillRoundRect(48 + b * 22, y1 + 21, 18, 8, 2, (b < brightness / 10) ? C_CYAN : tft.color565(45, 55, 75));
+  }
+
+  // 2: Idioma
+  int y2 = 148;
+  tft.fillRoundRect(36, y2, 248, 28, 5, (settingsIndex == 2) ? C_CARD : tft.color565(20, 28, 52));
+  snprintf(buf, sizeof(buf), "%s%s", (settingsIndex == 2) ? "> " : "  ", langEN ? "Language:" : "Idioma:");
+  drawLeft(buf, 44, y2 + 9, (settingsIndex == 2) ? C_YELLOW : C_WHITE, 1);
+  drawLeft(langEN ? "< English >" : "< Espanol >", 195, y2 + 9, C_ORANGE, 1);
+
+  drawCentered(langEN ? "<- / ->: Adjust   B: Back" : "<- / ->: Ajustar   B: Volver", 160, 196, C_GRAY, 1);
+}
+
+// ============================================================================
+// 9. LÓGICA DE ENTRADA Y ACTUALIZACIÓN (NÚCLEO 0)
+// ============================================================================
+void handleInput(ButtonId btn) {
+  if (btn == B_NONE || state == STATE_BOOT) return;
+
+  // Overlays activos
+  if (overlay == OV_SETTINGS) {
+    if (btn == B_B || btn == B_START) {
+      overlay = settingsReturn;
+      playToneAsync(500, 50);
+      needsRedraw = true;
+    } else if (btn == B_DOWN) {
+      settingsIndex = (settingsIndex + 1) % 3;
+      playToneAsync(600, 35);
+      needsRedraw = true;
+    } else if (btn == B_UP) {
+      settingsIndex = (settingsIndex + 2) % 3;
+      playToneAsync(600, 35);
+      needsRedraw = true;
+    } else if (btn == B_LEFT || btn == B_RIGHT || btn == B_A) {
+      if (settingsIndex == 0) {
+        if (btn == B_RIGHT && volumenGlobal < 10) { volumenGlobal++; playToneAsync(880, 40); }
+        else if (btn == B_LEFT && volumenGlobal > 0) { volumenGlobal--; playToneAsync(440, 40); }
+      } else if (settingsIndex == 1) {
+        if (btn == B_RIGHT && brightness < 100) { brightness += 10; applyBrightness(); playToneAsync(780, 35); }
+        else if (btn == B_LEFT && brightness > 20) { brightness -= 10; applyBrightness(); playToneAsync(520, 35); }
+      } else if (settingsIndex == 2) {
+        langEN = !langEN;
+        playToneAsync(950, 45);
+      }
+      needsRedraw = true;
+    }
+    return;
+  }
+
+  if (overlay == OV_CONTROLS) {
+    if (btn == B_B || btn == B_A || btn == B_START) {
+      overlay = OV_PAUSE;
+      playToneAsync(500, 45);
+      needsRedraw = true;
+    }
+    return;
+  }
+
+  if (overlay == OV_PAUSE) {
+    if (btn == B_START || btn == B_B) {
+      overlay = OV_NONE;
+      playToneAsync(900, 50);
+      needsRedraw = true;
+    } else if (btn == B_DOWN) {
+      pauseIndex = (pauseIndex + 1) % 5;
+      playToneAsync(600, 35);
+      needsRedraw = true;
+    } else if (btn == B_UP) {
+      pauseIndex = (pauseIndex + 4) % 5;
+      playToneAsync(600, 35);
+      needsRedraw = true;
+    } else if (btn == B_A) {
+      if (pauseIndex == 0) { overlay = OV_NONE; playToneAsync(900, 50); needsRedraw = true; }
+      else if (pauseIndex == 1) { playToneAsync(650, 60); restartCurrentGame(); }
+      else if (pauseIndex == 2) { overlay = OV_CONTROLS; playToneAsync(800, 50); needsRedraw = true; }
+      else if (pauseIndex == 3) { settingsIndex = 0; settingsReturn = OV_PAUSE; overlay = OV_SETTINGS; playToneAsync(800, 50); needsRedraw = true; }
+      else if (pauseIndex == 4) { overlay = OV_NONE; state = STATE_MENU; playToneAsync(380, 90); needsRedraw = true; }
+    }
+    return;
+  }
+
+  // Pantalla Título
+  if (state == STATE_TITLE) {
+    if (btn == B_START) {
+      playToneAsync(659, 80); playToneAsync(0, 20); playToneAsync(1046, 150);
+      state = STATE_MENU;
+      needsRedraw = true;
+    }
+    return;
+  }
+
+  // Menú Principal
+  if (state == STATE_MENU) {
+    if (btn == B_DOWN) { menuIndex = (menuIndex + 1) % 4; playToneAsync(600, 35); needsRedraw = true; }
+    else if (btn == B_UP) { menuIndex = (menuIndex + 3) % 4; playToneAsync(600, 35); needsRedraw = true; }
+    else if (btn == B_A) {
+      playToneAsync(1046, 70);
+      if (menuIndex == 0)      { pendingGame = STATE_GAME_SIMON; state = STATE_INSTRUCTIONS; }
+      else if (menuIndex == 1) { pendingGame = STATE_GAME_MEMORICE; state = STATE_INSTRUCTIONS; }
+      else if (menuIndex == 2) { pendingGame = STATE_GAME_WORM; state = STATE_INSTRUCTIONS; }
+      else                     { settingsIndex = 0; settingsReturn = OV_NONE; overlay = OV_SETTINGS; }
+      needsRedraw = true;
+    }
+    return;
+  }
+
+  // Instrucciones
+  if (state == STATE_INSTRUCTIONS) {
+    if (btn == B_A) {
+      playToneAsync(1200, 80);
+      state = pendingGame;
+      restartCurrentGame();
+    } else if (btn == B_B) {
+      playToneAsync(400, 60);
+      state = STATE_MENU;
+      needsRedraw = true;
+    }
+    return;
+  }
+
+  // START dentro de cualquier juego -> Menú de Pausa
+  if (btn == B_START) {
+    pauseIndex = 0;
+    overlay = OV_PAUSE;
+    playToneAsync(750, 60);
+    needsRedraw = true;
+    return;
+  }
+
+  // --- Controles Juego 1: Simon ---
+  if (state == STATE_GAME_SIMON) {
+    if (btn == B_SELECT) {
+      simonSpeedIdx = (simonSpeedIdx + 1) % 3;
+      const uint16_t f[3] = {523, 784, 1046};
+      playToneAsync(f[simonSpeedIdx], 60);
+      needsRedraw = true;
+      return;
+    }
+    if (simonPhase == 3 && btn == B_A) {
+      playToneAsync(880, 70);
+      initSimon();
+      return;
+    }
+    if (simonPhase != 1) return;
+
+    int chosen = -1;
+    if (btn == B_UP) chosen = 0;
+    else if (btn == B_RIGHT) chosen = 1;
+    else if (btn == B_DOWN) chosen = 2;
+    else if (btn == B_LEFT) chosen = 3;
+    if (chosen == -1) return;
+
+    simonActivePad = chosen;
+    simonTimer = millis() + 180;
+    needsRedraw = true;
+
+    if (chosen == simonSeq[simonPlayerIdx]) {
+      playToneAsync(SIMON_FREQS[chosen], 150);
+      simonPlayerIdx++;
+      if (simonPlayerIdx >= simonLen) {
+        if (simonLen > simonBest) simonBest = simonLen;
+        simonPhase = 2;
+        simonTimer = millis() + 520;
+      }
+    } else {
+      playToneAsync(180, 380);
+      simonPhase = 3;
+    }
+  }
+
+  // --- Controles Juego 2: Memorice ---
+  else if (state == STATE_GAME_MEMORICE) {
+    if (btn == B_SELECT) {
+      memDiffIdx = (memDiffIdx + 1) % 3;
+      playToneAsync(780, 60);
+      initMemorice();
+      return;
+    }
+    if ((memWin || memLoseReason > 0) && btn == B_A) {
+      playToneAsync(880, 70);
+      initMemorice();
+      return;
+    }
+    if (memFlippedCount == 2 || memWin || memLoseReason > 0) return;
+
+    if (btn == B_UP)         { memCursorY = (memCursorY + memRows - 1) % memRows; playToneAsync(520, 25); needsRedraw = true; }
+    else if (btn == B_DOWN)  { memCursorY = (memCursorY + 1) % memRows; playToneAsync(520, 25); needsRedraw = true; }
+    else if (btn == B_LEFT)  { memCursorX = (memCursorX + memCols - 1) % memCols; playToneAsync(520, 25); needsRedraw = true; }
+    else if (btn == B_RIGHT) { memCursorX = (memCursorX + 1) % memCols; playToneAsync(520, 25); needsRedraw = true; }
+    else if (btn == B_A) {
+      int idx = memCursorY * memCols + memCursorX;
+      if (memMatched[idx] || (memFlippedCount == 1 && memFlipped[0] == idx)) {
+        playToneAsync(250, 35);
+        return;
+      }
+      memFlipped[memFlippedCount++] = idx;
+      playToneAsync(740, 55);
+      needsRedraw = true;
+
+      if (memFlippedCount == 2) {
+        memMoves++;
+        int c1 = memFlipped[0], c2 = memFlipped[1];
+        if (memCards[c1] == memCards[c2]) {
+          memMatched[c1] = true;
+          memMatched[c2] = true;
+          memFlippedCount = 0;
+          playToneAsync(1175, 130);
+          bool all = true;
+          for (int i = 0; i < memCols * memRows; i++) if (!memMatched[i]) all = false;
+          if (all) { memWin = true; playWinJingle(); }
+        } else {
+          if (memMaxMoves > 0 && memMoves >= memMaxMoves) {
+            memLoseReason = 1;
+            playToneAsync(180, 350);
+          } else {
+            memCheckTimer = millis() + 620;
+          }
+        }
+      }
+    }
+  }
+
+  // --- Controles Juego 3: Apple Worm ---
+  else if (state == STATE_GAME_WORM) {
+    if (btn == B_SELECT) {
+      playToneAsync(720, 60);
+      initWormLevel(wormLvlIdx + 1);
+      return;
+    }
+    if (wormStatus >= 2 && btn == B_A) {
+      playToneAsync(900, 60);
+      if (wormStatus == 2) initWormLevel(wormLvlIdx + 1);
+      else if (wormStatus == 3) initWormLevel(0);
+      else initWormLevel(wormLvlIdx);
+      return;
+    }
+    if (wormStatus != 0) return;
+
+    int dx = 0, dy = 0;
+    if (btn == B_UP) dy = -1;
+    else if (btn == B_DOWN) dy = 1;
+    else if (btn == B_LEFT) dx = -1;
+    else if (btn == B_RIGHT) dx = 1;
+    if (dx == 0 && dy == 0) return;
+
+    int nx = wormBody[0].x + dx;
+    int ny = wormBody[0].y + dy;
+
+    if (nx < 0 || nx >= 16 || ny < 0 || ny >= 10 || isWormWall(nx, ny)) {
+      playToneAsync(200, 35);
+      return;
+    }
+    for (int i = 0; i < wormLen; i++) {
+      if (wormBody[i].x == nx && wormBody[i].y == ny) { playToneAsync(200, 35); return; }
+    }
+
+    int ateIdx = -1;
+    for (int a = 0; a < wormAppleCount; a++) {
+      if (wormApples[a].x == nx && wormApples[a].y == ny) { ateIdx = a; break; }
+    }
+
+    int newLen = (ateIdx >= 0 && wormLen < 16) ? wormLen + 1 : wormLen;
+    for (int i = newLen - 1; i > 0; i--) wormBody[i] = wormBody[i - 1];
+    wormBody[0] = {(int8_t)nx, (int8_t)ny};
+    wormLen = newLen;
+
+    if (ateIdx >= 0) {
+      for (int a = ateIdx; a < wormAppleCount - 1; a++) wormApples[a] = wormApples[a + 1];
+      wormAppleCount--;
+      playToneAsync(1320, 80);
+    } else {
+      playToneAsync(480, 25);
+    }
+
+    if (wormStepsLeft > 0) wormStepsLeft--;
+    needsRedraw = true;
+
+    const WormLevelDef& lv = WORM_LEVELS[wormLvlIdx];
+    if (nx == lv.portal.x && ny == lv.portal.y) {
+      wormStatus = (wormLvlIdx == 5) ? 3 : 2;
+      playWinJingle();
+      return;
+    }
+
+    if (!isWormSupported()) {
+      wormStatus = 1;
+      wormFallTimer = millis() + 90;
+    } else if (wormStepsLeft == 0) {
+      wormStatus = 4;
+      playToneAsync(180, 320);
+    }
+  }
+}
+
+void updateSystem() {
+  unsigned long now = millis();
+
+  if (overlay != OV_NONE) {
+    if (state == STATE_GAME_MEMORICE && memTimeLimit > 0) {
+      memStartMs += 16; // No descontar tiempo en pausa
+    }
+    return;
+  }
+
+  if (state == STATE_BOOT) {
+    unsigned long elapsed = now - bootStartMs;
+    if (!bootJingleSent && elapsed > 180) {
+      bootJingleSent = true;
+      playBootJingle();
+    }
+    int pct = min(100, (int)((elapsed * 100) / 1600));
+    if (pct / 5 != lastBootStep) {
+      lastBootStep = pct / 5;
+      needsRedraw = true;
+    }
+    if (elapsed >= 1900) {
+      state = STATE_TITLE;
+      needsRedraw = true;
+    }
+  }
+  else if (state == STATE_TITLE) {
+    bool blink = ((now / 450) % 2) == 0;
+    if (blink != lastTitleBlink) {
+      lastTitleBlink = blink;
+      needsRedraw = true;
+    }
+  }
+  else if (state == STATE_GAME_SIMON) {
+    const uint16_t showMs[3] = {340, 230, 145};
+    const uint16_t gapMs[3]  = {170, 115, 75};
+    uint16_t sDur = showMs[simonSpeedIdx];
+    uint16_t gDur = gapMs[simonSpeedIdx];
+
+    if (simonPhase == 0) {
+      if (simonActivePad != -1 && now >= simonTimer) {
+        simonActivePad = -1;
+        simonTimer = now + gDur;
+        needsRedraw = true;
+      } else if (simonActivePad == -1 && now >= simonTimer) {
+        if (simonShowIdx < simonLen) {
+          int pad = simonSeq[simonShowIdx++];
+          simonActivePad = pad;
+          playToneAsync(SIMON_FREQS[pad], sDur - 15);
+          simonTimer = now + sDur;
+        } else {
+          simonPhase = 1;
+          simonPlayerIdx = 0;
+        }
+        needsRedraw = true;
+      }
+    } else if (simonPhase == 1) {
+      if (simonActivePad != -1 && now >= simonTimer) {
+        simonActivePad = -1;
+        needsRedraw = true;
+      }
+    } else if (simonPhase == 2 && now >= simonTimer) {
+      if (simonLen < 64) simonSeq[simonLen++] = random(0, 4);
+      simonPhase = 0;
+      simonShowIdx = 0;
+      simonActivePad = -1;
+      simonTimer = now + 240;
+      needsRedraw = true;
+    }
+  }
+  else if (state == STATE_GAME_MEMORICE) {
+    if (memFlippedCount == 2 && now >= memCheckTimer) {
+      memFlippedCount = 0;
+      playToneAsync(320, 45);
+      needsRedraw = true;
+    }
+    if (!memWin && memLoseReason == 0 && memTimeLimit > 0) {
+      int elapsed = (now - memStartMs) / 1000;
+      int rem = max(0, memTimeLimit - elapsed);
+      if (rem != memLastSecShown) {
+        memLastSecShown = rem;
+        needsRedraw = true;
+      }
+      if (rem == 0) {
+        memLoseReason = 2;
+        playToneAsync(180, 350);
+        needsRedraw = true;
+      }
+    }
+  }
+  else if (state == STATE_GAME_WORM) {
+    if (wormStatus == 1 && now >= wormFallTimer) {
+      for (int i = 0; i < wormLen; i++) wormBody[i].y++;
+      needsRedraw = true;
+
+      for (int i = 0; i < wormLen; i++) {
+        if (wormBody[i].y >= 10) {
+          playToneAsync(160, 260);
+          initWormLevel(wormLvlIdx);
+          return;
+        }
+      }
+      const WormLevelDef& lv = WORM_LEVELS[wormLvlIdx];
+      if (wormBody[0].x == lv.portal.x && wormBody[0].y == lv.portal.y) {
+        wormStatus = (wormLvlIdx == 5) ? 3 : 2;
+        playWinJingle();
+        return;
+      }
+      if (isWormSupported()) {
+        if (wormStepsLeft == 0) { wormStatus = 4; playToneAsync(180, 320); }
+        else { wormStatus = 0; playToneAsync(280, 30); }
+      } else {
+        wormFallTimer = now + 90;
+      }
+    }
+  }
+}
+
+void renderFrame() {
+  if (!needsRedraw) return;
+  needsRedraw = false;
+
+  if (state == STATE_BOOT) drawBoot(lastBootStep * 5);
+  else if (state == STATE_TITLE) drawTitle(lastTitleBlink);
+  else if (state == STATE_MENU) drawMenu();
+  else if (state == STATE_INSTRUCTIONS) {
+    tft.fillScreen(C_BLACK);
+    drawGameGuideCard(pendingGame, langEN ? "[A] Play    [B] Back" : "[A] Jugar   [B] Volver");
+  }
+  else if (state == STATE_GAME_SIMON) drawSimon();
+  else if (state == STATE_GAME_MEMORICE) drawMemorice();
+  else if (state == STATE_GAME_WORM) drawWorm();
+
+  if (overlay == OV_PAUSE) drawPauseOverlay();
+  else if (overlay == OV_CONTROLS) {
+    drawGameGuideCard(state, langEN ? "Back [B]" : "Volver [B]");
+  }
+  else if (overlay == OV_SETTINGS) drawSettingsOverlay();
+}
+
+// ============================================================================
+// 10. SETUP Y LOOP PRINCIPAL (NÚCLEO 0)
+// ============================================================================
+void setup() {
+  for (int i = 0; i < 8; i++) pinMode(BTN_PINS[i], INPUT_PULLUP);
+
+  pinMode(TFT_BL_PIN, OUTPUT);
+  applyBrightness();
+
+  tft.init();
+  tft.setRotation(3); // 320x240 horizontal
+  initColors();
+
+  randomSeed(analogRead(28));
+  bootStartMs = millis();
+  needsRedraw = true;
+}
+
+void loop() {
+  ButtonId btn = pollButton();
+  if (btn != B_NONE) handleInput(btn);
+
+  updateSystem();
+  renderFrame();
+  delay(10);
+}
