@@ -22,11 +22,11 @@
 #define I2S_DOUT   22
 
 // ============================================================================
-// 2. AUDIO DUAL-CORE (NÚCLEO 1) - TOPE MAX 25% (10/10) Y DEFAULT 8/10 (20%)
+// 2. AUDIO DUAL-CORE (NÚCLEO 1) - TOPE MAX 3% (-30 dBFS) Y DEFAULT 6/10 (-35 dBFS)
 // ============================================================================
 #define SAMPLE_RATE    44100
 #define MAX_16BIT      32767
-#define SAFE_VOL_CAP   0.244f  // ~8000 / 32767 = 25% max hardware (antiguo 5/10)
+#define SAFE_VOL_CAP   0.030f  // ~983 / 32767 = -30.5 dBFS pico en 10/10
 #define MAX_SAFE_AMP   ((int16_t)(MAX_16BIT * SAFE_VOL_CAP))
 
 struct ToneCmd {
@@ -38,8 +38,8 @@ struct ToneCmd {
 volatile ToneCmd audioQueue[AUDIO_QUEUE_SIZE];
 volatile uint8_t aqHead = 0;
 volatile uint8_t aqTail = 0;
-volatile int volumenGlobal = 8; // Default 8/10 = Cap 20% (antiguo 4/10)
-int savedVolumeBeforeSleep = 8;
+volatile int volumenGlobal = 6; // Default 6/10 = -35 dBFS (~1.8% amplitud)
+int savedVolumeBeforeSleep = 6;
 
 void playToneAsync(uint16_t freq, uint16_t durationMs) {
   uint8_t nextHead = (aqHead + 1) % AUDIO_QUEUE_SIZE;
@@ -96,29 +96,37 @@ void loop1() {
     return;
   }
 
-  int16_t amp = (int16_t)((MAX_SAFE_AMP / 10) * vol);
+  int32_t amp = (MAX_SAFE_AMP * vol) / 10;
   int period = SAMPLE_RATE / cmd.freq;
-  if (period < 2) period = 2;
+  if (period < 4) period = 4;
   int halfPeriod = period / 2;
-  int fadeSamples = SAMPLE_RATE / 200;
+  int fadeSamples = SAMPLE_RATE / 150;
   if (fadeSamples > totalSamples / 4) fadeSamples = totalSamples / 4;
 
   for (int i = 0; i < totalSamples; i++) {
-    int16_t sample = ((i % period) < halfPeriod) ? amp : -amp;
+    // Onda triangular suave (elimina armónicos estridentes de la onda cuadrada)
+    int pos = i % period;
+    int32_t sample;
+    if (pos < halfPeriod) {
+      sample = -amp + ((2 * amp * pos) / halfPeriod);
+    } else {
+      sample = amp - ((2 * amp * (pos - halfPeriod)) / halfPeriod);
+    }
+
     if (fadeSamples > 0) {
       if (i < fadeSamples) {
-        sample = (int16_t)((sample * i) / fadeSamples);
+        sample = (sample * i) / fadeSamples;
       } else if (i > totalSamples - fadeSamples) {
-        sample = (int16_t)((sample * (totalSamples - i)) / fadeSamples);
+        sample = (sample * (totalSamples - i)) / fadeSamples;
       }
     }
-    i2s.write(sample);
-    i2s.write(sample);
+    i2s.write((int16_t)sample);
+    i2s.write((int16_t)sample);
   }
 }
 
 // ============================================================================
-// 3. PANTALLA CON DOBLE BUFFER EN RAM (TFT_eSprite EN 2 MITADES SPI)
+// 3. PANTALLA CON DOBLE BUFFER EN RAM (VOLCADO EN 4 BANDAS SPI DE 320x60)
 // ============================================================================
 TFT_eSPI tft = TFT_eSPI();
 TFT_eSprite spr = TFT_eSprite(&tft);
@@ -206,7 +214,6 @@ int brightness = 90; // 20..100 %
 bool langEN = false; // false = ES, true = EN
 bool needsRedraw = true;
 
-// Navegación del Menú Principal (Fila 0 = Carrusel 3 Juegos, Fila 1 = Dock Sistema)
 int menuGameIndex = 0;    // 0..2 (Notas Musicales, Memorice, Apple Worm)
 int menuRow = 0;          // 0 = Juegos (arriba), 1 = Sistema (abajo: Ajustes / Suspender)
 int menuSysIndex = 0;     // 0 = Ajustes (tuerca), 1 = Suspender (lunita)
@@ -223,9 +230,12 @@ int lastBootStep = -1;
 bool lastTitleBlink = false;
 
 void pushFullFrame() {
-  // Volcado en dos mitades de 160x240 (38.400 px c/u) para evitar el corte en x=240 de ILI9341
-  spr.pushSprite(0, 0, 0, 0, 160, 240);
-  spr.pushSprite(160, 0, 160, 0, 160, 240);
+  uint16_t* ptr = (uint16_t*)spr.getPointer();
+  if (!ptr) return;
+  // 4 bandas contiguas de 320x60 = 19.200 px c/u (< 65.535 px y sin recorte de 240 px)
+  for (int y = 0; y < 240; y += 60) {
+    tft.pushImage(0, y, 320, 60, ptr + (y * 320));
+  }
 }
 
 void applyBrightness() {
@@ -285,7 +295,7 @@ int simonActivePad = -1;
 unsigned long simonTimer = 0;
 int simonBest = 0;
 int simonSpeedIdx = 0;    // 0=1X, 1=1.5X, 2=2X
-int simonUnlockedMax = 0; // Desbloquea 1.5X en Ronda 4, 2X en Ronda 6
+int simonUnlockedMax = 0;
 
 void initSimon() {
   simonSeq[0] = random(0, 4);
@@ -490,6 +500,13 @@ void drawLeft(const char* txt, int x, int y, uint16_t color, uint8_t size) {
   spr.drawString(txt, x, y);
 }
 
+void drawRight(const char* txt, int x, int y, uint16_t color, uint8_t size) {
+  spr.setTextDatum(TR_DATUM);
+  spr.setTextSize(size);
+  spr.setTextColor(color);
+  spr.drawString(txt, x, y);
+}
+
 void drawShapeIcon(int shapeId, int cx, int cy, int size, uint16_t col) {
   int r = size / 2;
   switch (shapeId) {
@@ -546,7 +563,7 @@ void drawBoot(int stepPct) {
   }
   spr.fillRoundRect(70, 146, 180, 10, 5, C_CARD);
   spr.fillRoundRect(72, 148, (176 * stepPct) / 100, 6, 3, C_CYAN);
-  drawCentered("v2.2  |  DUAL-CORE COGNITIVE OS", 160, 174, C_GRAY, 1);
+  drawCentered("v2.3  |  DUAL-CORE COGNITIVE OS", 160, 174, C_GRAY, 1);
 }
 
 void drawTitle(bool blinkOn) {
@@ -575,7 +592,6 @@ void drawTitle(bool blinkOn) {
 // Ilustraciones pixel-art para los 3 juegos del carrusel superior
 void drawGameCardArt(int idx, int cx, int cy) {
   if (idx == 0) {
-    // 1. Notas Musicales: 4 pads luminosos en cruz + corchea central
     spr.fillRoundRect(cx - 18, cy - 30, 36, 20, 5, C_RED);
     spr.drawRoundRect(cx - 18, cy - 30, 36, 20, 5, C_WHITE);
     spr.fillRoundRect(cx + 22, cy - 10, 36, 20, 5, C_GREEN);
@@ -592,7 +608,6 @@ void drawGameCardArt(int idx, int cx, int cy) {
     spr.drawCircle(cx + 68, cy + 18, 3, C_CYAN);
   }
   else if (idx == 1) {
-    // 2. Memorice Espacial: 3 cartas abanicadas con figuras geométricas
     spr.fillRoundRect(cx - 64, cy - 22, 38, 46, 5, C_NAVY);
     spr.drawRoundRect(cx - 64, cy - 22, 38, 46, 5, C_BLUE);
     drawCentered("?", cx - 45, cy + 1, C_GRAY, 2);
@@ -606,7 +621,6 @@ void drawGameCardArt(int idx, int cx, int cy) {
     drawShapeIcon(4, cx, cy, 24, C_YELLOW);
   }
   else {
-    // 3. Apple Worm: Plataforma con pasto, gusano verde, manzana roja y portal azul
     int baseY = cy + 17;
     for (int b = 0; b < 7; b++) {
       int bx = cx - 72 + b * 20;
@@ -667,7 +681,6 @@ void drawCarouselGameCard(int idx, int centerX, bool isCenter, bool rowFocused) 
   }
 }
 
-// Ícono Tuerca (Ajustes)
 void drawGearIcon(int cx, int cy, uint16_t col, uint16_t bgCol) {
   spr.fillCircle(cx, cy, 8, col);
   for (int a = 0; a < 8; a++) {
@@ -679,7 +692,6 @@ void drawGearIcon(int cx, int cy, uint16_t col, uint16_t bgCol) {
   spr.fillCircle(cx, cy, 3, bgCol);
 }
 
-// Ícono Lunita (Suspender)
 void drawMoonIcon(int cx, int cy, uint16_t col, uint16_t bgCol) {
   spr.fillCircle(cx - 1, cy, 8, col);
   spr.fillCircle(cx + 4, cy - 3, 7, bgCol);
@@ -693,7 +705,7 @@ void drawMenu() {
   // Barra superior
   spr.fillRect(0, 0, 320, 24, C_NAVY);
   drawLeft("KIDBOX", 10, 4, C_CYAN, 2);
-  drawLeft(langEN ? "SL+ST: Sleep" : "SL+ST: Suspender", 210, 8, C_GRAY, 1);
+  drawRight(langEN ? "SL+ST: Sleep" : "SL+ST: Suspender", 312, 8, C_GRAY, 1);
   spr.drawFastHLine(0, 24, 320, C_CYAN);
 
   // Fila 0: Carrusel horizontal infinito SOLO de juegos (0..2)
@@ -724,7 +736,6 @@ void drawMenu() {
   // Fila 1: Dock inferior de sistema (Tuerca = Ajustes | Lunita = Suspender)
   bool sysFocused = (menuRow == 1);
 
-  // Botón 0: Ajustes (Tuerca)
   bool selGear = sysFocused && (menuSysIndex == 0);
   uint16_t gearBg = selGear ? C_CARD : spr.color565(20, 25, 38);
   uint16_t gearBorder = selGear ? C_ORANGE : spr.color565(55, 65, 85);
@@ -734,7 +745,6 @@ void drawMenu() {
   drawGearIcon(56, 203, selGear ? C_ORANGE : C_GRAY, gearBg);
   drawLeft(langEN ? "Settings" : "Ajustes", 74, 200, selGear ? C_YELLOW : C_WHITE, 1);
 
-  // Botón 1: Suspender (Lunita)
   bool selMoon = sysFocused && (menuSysIndex == 1);
   uint16_t moonBg = selMoon ? C_CARD : spr.color565(20, 25, 38);
   uint16_t moonBorder = selMoon ? C_PINK : spr.color565(55, 65, 85);
@@ -744,7 +754,6 @@ void drawMenu() {
   drawMoonIcon(186, 203, selMoon ? C_YELLOW : C_GRAY, moonBg);
   drawLeft(langEN ? "Sleep" : "Suspender", 204, 200, selMoon ? C_YELLOW : C_WHITE, 1);
 
-  // Ayuda contextual inferior
   if (gamesFocused) {
     drawCentered(langEN ? "<-/->: Games | v: System | A: Play" : "<-/->: Juegos | v: Sistema | A: Jugar", 160, 231, C_GRAY, 1);
   } else {
@@ -800,14 +809,10 @@ void drawSimon() {
   spr.fillRect(0, 0, 320, 26, C_NAVY);
 
   char buf[32];
-  snprintf(buf, sizeof(buf), "%s:%d", langEN ? "RND" : "RONDA", simonLen);
-  drawLeft(buf, 8, 8, C_YELLOW, 1);
-
   const char* spdTxt[3] = {"1X", "1.5X", "2X"};
-  snprintf(buf, sizeof(buf), "V:%s REC:%d", spdTxt[simonSpeedIdx], simonBest);
-  drawLeft(buf, 74, 8, C_CYAN, 1);
-
-  drawLeft(langEN ? "SL+ST:Sleep" : "SL+ST:Susp", 242, 8, C_GRAY, 1);
+  snprintf(buf, sizeof(buf), "%s:%d V:%s REC:%d", langEN ? "RND" : "R", simonLen, spdTxt[simonSpeedIdx], simonBest);
+  drawLeft(buf, 8, 8, C_YELLOW, 1);
+  drawRight(langEN ? "SL+ST: Sleep" : "SL+ST: Suspender", 312, 8, C_GRAY, 1);
 
   uint16_t mcol = C_CYAN;
   if (simonPhase == 0) {
@@ -848,21 +853,21 @@ void drawMemorice() {
   char buf[32];
   if (memMaxMoves > 0) snprintf(buf, sizeof(buf), "M:%d/%d", memMoves, memMaxMoves);
   else                 snprintf(buf, sizeof(buf), "M:%d", memMoves);
-  drawLeft(buf, 66, 8, C_YELLOW, 1);
+  drawLeft(buf, 62, 8, C_YELLOW, 1);
 
   if (memTimeLimit > 0) {
     int elapsed = (millis() - memStartMs) / 1000;
     int rem = max(0, memTimeLimit - elapsed);
     snprintf(buf, sizeof(buf), "T:%ds", rem);
-    drawLeft(buf, 134, 8, rem <= 10 ? C_RED : C_GREEN, 1);
+    drawLeft(buf, 126, 8, rem <= 10 ? C_RED : C_GREEN, 1);
   } else {
     int matchedPairs = 0;
     for (int i = 0; i < memCols * memRows; i++) if (memMatched[i]) matchedPairs++;
     snprintf(buf, sizeof(buf), "P:%d/%d", matchedPairs / 2, (memCols * memRows) / 2);
-    drawLeft(buf, 134, 8, C_GREEN, 1);
+    drawLeft(buf, 126, 8, C_GREEN, 1);
   }
 
-  drawLeft(langEN ? "SL+ST:Sleep" : "SL+ST:Susp", 242, 8, C_GRAY, 1);
+  drawRight(langEN ? "SL+ST: Sleep" : "SL+ST: Suspender", 312, 8, C_GRAY, 1);
 
   uint16_t shapeCols[8] = {C_RED, C_CYAN, C_YELLOW, C_GREEN, C_PURPLE, C_ORANGE, C_PINK, C_LIME};
   int cw = 58, ch = 52, gx = 10, gy = 8;
@@ -921,12 +926,12 @@ void drawWorm() {
 
   if (wormStepsLeft >= 0) {
     snprintf(buf, sizeof(buf), "M:%d P:%d", wormAppleCount, wormStepsLeft);
-    drawLeft(buf, 156, 8, wormStepsLeft <= 5 ? C_RED : C_ORANGE, 1);
+    drawLeft(buf, 118, 8, wormStepsLeft <= 5 ? C_RED : C_ORANGE, 1);
   } else {
     snprintf(buf, sizeof(buf), "MANZ:%d", wormAppleCount);
-    drawLeft(buf, 166, 8, wormAppleCount == 0 ? C_CYAN : C_LIME, 1);
+    drawLeft(buf, 126, 8, wormAppleCount == 0 ? C_CYAN : C_LIME, 1);
   }
-  drawLeft(langEN ? "SL+ST:Sleep" : "SL+ST:Susp", 242, 8, C_GRAY, 1);
+  drawRight(langEN ? "SL+ST: Sleep" : "SL+ST: Suspender", 312, 8, C_GRAY, 1);
 
   int cell = 18, ox = 16, oy = 32;
   spr.fillRect(ox, oy, 16 * cell, 10 * cell, spr.color565(18, 22, 32));
@@ -1077,7 +1082,13 @@ void drawSettingsOverlay() {
   spr.fillRoundRect(36, y0, 248, 36, 5, (settingsIndex == 0) ? C_CARD : spr.color565(20, 28, 52));
   snprintf(buf, sizeof(buf), "%s%s", (settingsIndex == 0) ? "> " : "  ", langEN ? "Volume:" : "Volumen:");
   drawLeft(buf, 44, y0 + 5, (settingsIndex == 0) ? C_YELLOW : C_WHITE, 1);
-  snprintf(buf, sizeof(buf), "%d/10 (Cap %d%%)", volumenGlobal, (volumenGlobal * 25) / 10);
+
+  if (volumenGlobal == 0) {
+    snprintf(buf, sizeof(buf), "0/10 (MUTE)");
+  } else {
+    int dbfs = (int)roundf(20.0f * log10f((SAFE_VOL_CAP * volumenGlobal) / 10.0f));
+    snprintf(buf, sizeof(buf), "%d/10 (%ddBFS)", volumenGlobal, dbfs);
+  }
   drawLeft(buf, 174, y0 + 5, volumenGlobal > 0 ? C_GREEN : C_RED, 1);
   for (int b = 0; b < 10; b++) {
     spr.fillRoundRect(48 + b * 22, y0 + 21, 18, 8, 2, (b < volumenGlobal) ? C_GREEN : spr.color565(45, 55, 75));
@@ -1108,7 +1119,6 @@ void drawSettingsOverlay() {
 void handleInput(ButtonId btn) {
   if (btn == B_NONE || state == STATE_BOOT || state == STATE_SLEEP) return;
 
-  // Selector de Niveles / Dificultad (SELECT)
   if (overlay == OV_LEVEL_SELECT) {
     int maxItems = (state == STATE_GAME_WORM) ? 6 : 3;
     int unlockedMax = (state == STATE_GAME_SIMON) ? simonUnlockedMax
@@ -1146,7 +1156,6 @@ void handleInput(ButtonId btn) {
     return;
   }
 
-  // Ajustes
   if (overlay == OV_SETTINGS) {
     if (btn == B_B || btn == B_START) {
       overlay = settingsReturn;
@@ -1176,7 +1185,6 @@ void handleInput(ButtonId btn) {
     return;
   }
 
-  // Controles dentro de Pausa
   if (overlay == OV_CONTROLS) {
     if (btn == B_B || btn == B_A || btn == B_START) {
       overlay = OV_PAUSE;
@@ -1186,7 +1194,6 @@ void handleInput(ButtonId btn) {
     return;
   }
 
-  // Menú de Pausa (START)
   if (overlay == OV_PAUSE) {
     if (btn == B_START || btn == B_B) {
       overlay = OV_NONE;
@@ -1210,7 +1217,6 @@ void handleInput(ButtonId btn) {
     return;
   }
 
-  // Pantalla Título
   if (state == STATE_TITLE) {
     if (btn == B_START) {
       playToneAsync(659, 80); playToneAsync(0, 20); playToneAsync(1046, 150);
@@ -1222,7 +1228,6 @@ void handleInput(ButtonId btn) {
     return;
   }
 
-  // Menú Principal: Fila 0 = Carrusel 3 Juegos (Izq/Der) | Fila 1 = Dock Sistema (Abajo)
   if (state == STATE_MENU) {
     if (menuRow == 0) {
       if (btn == B_RIGHT) {
@@ -1272,7 +1277,6 @@ void handleInput(ButtonId btn) {
     return;
   }
 
-  // Instrucciones previas
   if (state == STATE_INSTRUCTIONS) {
     if (btn == B_A) {
       playToneAsync(1200, 80);
@@ -1288,7 +1292,6 @@ void handleInput(ButtonId btn) {
     return;
   }
 
-  // START dentro de cualquier juego -> Menú de Pausa
   if (btn == B_START) {
     pauseIndex = 0;
     overlay = OV_PAUSE;
@@ -1297,7 +1300,6 @@ void handleInput(ButtonId btn) {
     return;
   }
 
-  // SELECT dentro de cualquier juego -> Lista de niveles / dificultad
   if (btn == B_SELECT) {
     if (state == STATE_GAME_SIMON) levelSelectCursor = simonSpeedIdx;
     else if (state == STATE_GAME_MEMORICE) levelSelectCursor = memDiffIdx;
@@ -1476,7 +1478,6 @@ void updateSystem() {
 
   unsigned long now = millis();
 
-  // Animación suave del carrusel en Menú Principal
   if (state == STATE_MENU && overlay == OV_NONE && menuAnimOffset != 0) {
     if (menuAnimOffset > 0) {
       menuAnimOffset = max(0, menuAnimOffset - 57);
@@ -1643,6 +1644,11 @@ void setup() {
   spr.setColorDepth(16);
   spr.createSprite(320, 240);
   initColors();
+
+  // Limpieza inicial en bandas seguras (< 65.535 px)
+  for (int y = 0; y < 240; y += 60) {
+    tft.fillRect(0, y, 320, 60, C_BLACK);
+  }
 
   randomSeed(analogRead(28));
   bootStartMs = millis();
