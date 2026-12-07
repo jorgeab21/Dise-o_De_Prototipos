@@ -214,7 +214,8 @@ enum OverlayState {
   OV_PAUSE,
   OV_CONTROLS,
   OV_SETTINGS,
-  OV_LEVEL_SELECT
+  OV_LEVEL_SELECT,
+  OV_DEV_MONITOR
 };
 
 AppState state = STATE_BOOT;
@@ -230,7 +231,7 @@ bool overlayPartialRedraw = false;
 
 int menuGameIndex = 0;    // 0..2 (Notas Musicales, Memorice, Apple Worm)
 int menuRow = 0;          // 0 = Juegos (arriba), 1 = Sistema (abajo: Ajustes / Suspender)
-int menuSysIndex = 0;     // 0 = Ajustes (tuerca), 1 = Suspender (lunita)
+int menuSysIndex = 0;     // 0 = Ajustes, 1 = Suspender
 int menuAnimOffset = 0;   // Desplazamiento horizontal suave del carrusel
 bool menuCardsDirty = false;
 bool menuDockDirty = false;
@@ -239,6 +240,18 @@ bool menuFooterDirty = false;
 int pauseIndex = 0;       // 0..4
 int settingsIndex = 0;    // 0..2
 int levelSelectCursor = 0;
+
+// Telemetría y acceso oculto (BIOS / Atajo SELECT + ARRIBA) para Monitor de Sistema
+unsigned long lastDevUpdateMs = 0;
+unsigned long devLoopCounter = 0;
+unsigned long devFpsSampleMs = 0;
+int devMeasuredHz = 95;
+uint8_t lastDevBtnMask = 0;
+bool bootBiosTriggered = false;
+bool prevBootBiosTriggered = false;
+unsigned long menuDevHoldStartMs = 0;
+unsigned long devBHoldStartMs = 0;
+int lastDevHoldStep = -1;
 
 unsigned long bootStartMs = 0;
 unsigned long lastSleepToggleMs = 0;
@@ -249,6 +262,21 @@ bool lastTitleBlink = true;
 void applyBrightness() {
   int pwm = map(brightness, 20, 100, 40, 255);
   analogWrite(TFT_BL_PIN, pwm);
+}
+
+void openDevMonitor(unsigned long now) {
+  overlay = OV_DEV_MONITOR;
+  lastDevUpdateMs = now;
+  lastDevBtnMask = 0;
+  devBHoldStartMs = 0;
+  lastDevHoldStep = -1;
+  btnLastState[B_SELECT] = digitalRead(BTN_SELECT);
+  btnLastState[B_UP] = digitalRead(BTN_UP);
+  btnLastDebounce[B_SELECT] = now;
+  btnLastDebounce[B_UP] = now;
+  playToneAsync(1046, 55);
+  playToneAsync(1318, 85);
+  fullRedraw = true;
 }
 
 void enterSleepMode() {
@@ -281,6 +309,8 @@ void wakeFromSleepMode() {
 
   bootStartMs = millis();
   bootJingleSent = false;
+  bootBiosTriggered = false;
+  prevBootBiosTriggered = false;
   lastBootStep = -1;
   state = STATE_BOOT;
   fullRedraw = true;
@@ -707,10 +737,19 @@ void drawShapeIcon(int shapeId, int cx, int cy, int size, uint16_t col) {
   }
 }
 
+void drawBootSubtitle(bool biosMode) {
+  tft.fillRect(40, 166, 240, 16, C_NAVY);
+  if (biosMode) {
+    drawCentered("[ BIOS / DEV MODE ]", 160, 174, C_YELLOW, 1);
+  } else {
+    drawCentered("v3.1  |  DUAL-CORE COGNITIVE OS", 160, 174, C_GRAY, 1);
+  }
+}
+
 void drawBootBar(int stepPct) {
   int w = (176 * constrain(stepPct, 0, 100)) / 100;
   if (w > 0) {
-    tft.fillRoundRect(72, 148, w, 6, 3, C_CYAN);
+    tft.fillRoundRect(72, 148, w, 6, 3, bootBiosTriggered ? C_YELLOW : C_CYAN);
   }
 }
 
@@ -725,7 +764,7 @@ void drawBoot(int stepPct) {
   }
   tft.fillRoundRect(70, 146, 180, 10, 5, C_CARD);
   drawBootBar(stepPct);
-  drawCentered("v2.7  |  DUAL-CORE COGNITIVE OS", 160, 174, C_GRAY, 1);
+  drawBootSubtitle(bootBiosTriggered);
 }
 
 void drawTitleBlink(bool blinkOn) {
@@ -848,21 +887,21 @@ void drawCarouselGameCard(int idx, int centerX, bool isCenter, bool rowFocused) 
 }
 
 void drawGearIcon(int cx, int cy, uint16_t col, uint16_t bgCol) {
-  tft.fillCircle(cx, cy, 8, col);
+  tft.fillCircle(cx, cy, 6, col);
   for (int a = 0; a < 8; a++) {
     float rad = a * 0.785398f;
-    int gx = cx + (int)roundf(cosf(rad) * 9.0f);
-    int gy = cy + (int)roundf(sinf(rad) * 9.0f);
+    int gx = cx + (int)roundf(cosf(rad) * 7.5f);
+    int gy = cy + (int)roundf(sinf(rad) * 7.5f);
     tft.fillRect(gx - 1, gy - 1, 3, 3, col);
   }
-  tft.fillCircle(cx, cy, 3, bgCol);
+  tft.fillCircle(cx, cy, 2, bgCol);
 }
 
 void drawMoonIcon(int cx, int cy, uint16_t col, uint16_t bgCol) {
-  tft.fillCircle(cx - 1, cy, 8, col);
-  tft.fillCircle(cx + 4, cy - 3, 7, bgCol);
-  tft.drawPixel(cx + 6, cy - 6, C_WHITE);
-  tft.drawPixel(cx + 8, cy + 2, C_CYAN);
+  tft.fillCircle(cx - 1, cy, 6, col);
+  tft.fillCircle(cx + 3, cy - 2, 5, bgCol);
+  tft.drawPixel(cx + 5, cy - 5, C_WHITE);
+  tft.drawPixel(cx + 6, cy + 2, C_CYAN);
 }
 
 void fillBlackSpan(int x1, int x2, int y, int h) {
@@ -921,23 +960,28 @@ void drawMenuCarouselAndDots() {
 void drawMenuDock() {
   bool sysFocused = (menuRow == 1);
 
-  bool selGear = sysFocused && (menuSysIndex == 0);
-  uint16_t gearBg = selGear ? C_CARD : tft.color565(20, 25, 38);
-  uint16_t gearBorder = selGear ? C_ORANGE : tft.color565(55, 65, 85);
-  tft.fillRoundRect(36, 187, 118, 33, 8, gearBg);
-  tft.drawRoundRect(36, 187, 118, 33, 8, gearBorder);
-  if (selGear) tft.drawRoundRect(37, 188, 116, 31, 7, C_YELLOW);
-  drawGearIcon(56, 203, selGear ? C_ORANGE : C_GRAY, gearBg);
-  drawLeft(langEN ? "Settings" : "Ajustes", 74, 200, selGear ? C_YELLOW : C_WHITE, 1);
+  const int pillX[2] = {24, 166};
+  const int pillW = 130;
+  const uint16_t accentCols[2] = {C_ORANGE, C_PINK};
+  const char* labelsES[2] = {"Ajustes", "Suspender"};
+  const char* labelsEN[2] = {"Settings", "Sleep"};
 
-  bool selMoon = sysFocused && (menuSysIndex == 1);
-  uint16_t moonBg = selMoon ? C_CARD : tft.color565(20, 25, 38);
-  uint16_t moonBorder = selMoon ? C_PINK : tft.color565(55, 65, 85);
-  tft.fillRoundRect(166, 187, 118, 33, 8, moonBg);
-  tft.drawRoundRect(166, 187, 118, 33, 8, moonBorder);
-  if (selMoon) tft.drawRoundRect(167, 188, 116, 31, 7, C_YELLOW);
-  drawMoonIcon(186, 203, selMoon ? C_YELLOW : C_GRAY, moonBg);
-  drawLeft(langEN ? "Sleep" : "Suspender", 204, 200, selMoon ? C_YELLOW : C_WHITE, 1);
+  for (int i = 0; i < 2; i++) {
+    bool sel = sysFocused && (menuSysIndex == i);
+    uint16_t bg = sel ? C_CARD : tft.color565(20, 25, 38);
+    uint16_t border = sel ? accentCols[i] : tft.color565(55, 65, 85);
+
+    tft.fillRoundRect(pillX[i], 187, pillW, 33, 7, bg);
+    tft.drawRoundRect(pillX[i], 187, pillW, 33, 7, border);
+    if (sel) tft.drawRoundRect(pillX[i] + 1, 188, pillW - 2, 31, 6, C_YELLOW);
+
+    int icx = pillX[i] + 22;
+    int icy = 203;
+    if (i == 0) drawGearIcon(icx, icy, sel ? C_ORANGE : C_GRAY, bg);
+    else drawMoonIcon(icx, icy, sel ? C_YELLOW : C_GRAY, bg);
+
+    drawLeft(langEN ? labelsEN[i] : labelsES[i], pillX[i] + 38, 200, sel ? C_YELLOW : C_WHITE, 1);
+  }
 }
 
 void drawMenuFooter() {
@@ -945,7 +989,7 @@ void drawMenuFooter() {
   if (menuRow == 0) {
     drawCentered(langEN ? "<-/->: Games | v: System | A: Play" : "<-/->: Juegos | v: Sistema | A: Jugar", 160, 231, C_GRAY, 1);
   } else {
-    drawCentered(langEN ? "<-/->: Option | ^: Games | A: Select" : "<-/->: Opcion | ^: Juegos | A: Entrar", 160, 231, C_GRAY, 1);
+    drawCentered(langEN ? "<-/->: Option | ^: Games | A: Open" : "<-/->: Opcion | ^: Juegos | A: Entrar", 160, 231, C_GRAY, 1);
   }
 }
 
@@ -1242,7 +1286,6 @@ void drawWorm() {
     drawCentered(langEN ? "SELECT: Levels (1-15) | START: Pause" : "SELECT: Niveles (1-15) | START: Pausa", 160, 226, C_GRAY, 1);
     wormBgDrawn = true;
   } else {
-    // Limpia solo el título izquierdo del nivel sin borrar toda la pantalla
     tft.fillRect(0, 0, 125, 26, C_NAVY);
   }
 
@@ -1425,11 +1468,143 @@ void drawSettingsOverlay() {
   drawSettingsBody();
 }
 
+// --- Monitor de Hardware y Telemetría en Tiempo Real (Sin parpadeo) ---
+void drawDevMonitorDynamic() {
+  char buf[48];
+  unsigned long now = millis();
+
+  // LED de latido vivo en esquina superior derecha
+  bool pulse = ((now / 400) % 2) == 0;
+  tft.fillCircle(292, 28, 4, pulse ? C_GREEN : C_DGREEN);
+
+  // 1. Bloque Izquierdo Superior: MCU & Temperatura
+  float tempC = analogReadTemp();
+  if (isnan(tempC)) tempC = 0.0f;
+  uint16_t tCol = (tempC < 55.0f) ? C_GREEN : ((tempC < 70.0f) ? C_YELLOW : C_RED);
+  const char* tTag = (tempC < 55.0f) ? "OK" : ((tempC < 70.0f) ? (langEN ? "WARM" : "TIBIO") : (langEN ? "HOT" : "ALTO"));
+
+  tft.fillRect(26, 59, 126, 46, C_CARD);
+  snprintf(buf, sizeof(buf), "%.1f C", tempC);
+  drawLeft(buf, 28, 61, tCol, 2);
+  drawRight(tTag, 148, 65, tCol, 1);
+
+  int tBarW = constrain((int)map((long)(tempC * 10), 150, 800, 6, 120), 6, 120);
+  tft.fillRoundRect(28, 81, 120, 6, 2, tft.color565(20, 28, 46));
+  tft.fillRoundRect(28, 81, tBarW, 6, 2, tCol);
+
+  uint32_t mhz = (uint32_t)(F_CPU / 1000000UL);
+  unsigned long upSec = now / 1000UL;
+  snprintf(buf, sizeof(buf), "%luMHz  %02lu:%02lu:%02lu", mhz, upSec / 3600UL, (upSec / 60UL) % 60UL, upSec % 60UL);
+  drawLeft(buf, 28, 93, C_GRAY, 1);
+
+  // 2. Bloque Derecho Superior: Memoria RAM & Pantalla
+  uint32_t freeB  = rp2040.getFreeHeap();
+  uint32_t totalB = rp2040.getTotalHeap();
+  uint32_t usedB  = (totalB > freeB) ? (totalB - freeB) : 0;
+  int usedKB  = (int)(usedB / 1024UL);
+  int totalKB = max(1, (int)(totalB / 1024UL));
+  int freePct = (int)((freeB * 100UL) / max((uint32_t)1, totalB));
+
+  tft.fillRect(168, 59, 126, 46, C_CARD);
+  snprintf(buf, sizeof(buf), "RAM:%d/%dKB (%d%%)", usedKB, totalKB, 100 - freePct);
+  drawLeft(buf, 170, 61, C_WHITE, 1);
+
+  int rBarW = constrain((120 * (100 - freePct)) / 100, 4, 120);
+  tft.fillRoundRect(170, 73, 120, 6, 2, tft.color565(20, 28, 46));
+  tft.fillRoundRect(170, 73, rBarW, 6, 2, (freePct > 30) ? C_CYAN : C_ORANGE);
+
+  snprintf(buf, sizeof(buf), "%s:%d%%  FPS:%d", langEN ? "BL" : "Luz", brightness, devMeasuredHz);
+  drawLeft(buf, 170, 84, C_YELLOW, 1);
+
+  snprintf(buf, sizeof(buf), "%s: %d KB", langEN ? "Free" : "Libre", (int)(freeB / 1024UL));
+  drawLeft(buf, 170, 95, C_GREEN, 1);
+
+  // 3. Bloque Central: Núcleos & Audio I2S
+  uint8_t h = aqHead;
+  uint8_t t = aqTail;
+  uint8_t qUsed = (h >= t) ? (h - t) : (AUDIO_QUEUE_SIZE - t + h);
+  bool audioBusy = (qUsed > 0);
+
+  tft.fillRect(26, 131, 268, 25, C_CARD);
+  drawLeft("C0: UI/SPI OK", 28, 133, C_GREEN, 1);
+  drawLeft("C1 I2S:", 154, 133, C_WHITE, 1);
+  if (volumenGlobal == 0) {
+    drawLeft("MUTE", 200, 133, C_RED, 1);
+  } else if (audioBusy) {
+    drawLeft(langEN ? "PLAYING" : "SONANDO", 200, 133, C_YELLOW, 1);
+  } else {
+    drawLeft(langEN ? "READY" : "LISTO", 200, 133, C_CYAN, 1);
+  }
+
+  if (volumenGlobal == 0) {
+    snprintf(buf, sizeof(buf), "Vol: 0/10 (MUTE)     %s: %d/%d", langEN ? "Queue" : "Cola", qUsed, AUDIO_QUEUE_SIZE);
+  } else {
+    int dbfs = (int)roundf(20.0f * log10f((SAFE_VOL_CAP * volumenGlobal) / 10.0f));
+    snprintf(buf, sizeof(buf), "Vol: %d/10 (%ddBFS)   %s: %d/%d", volumenGlobal, dbfs, langEN ? "Queue" : "Cola", qUsed, AUDIO_QUEUE_SIZE);
+  }
+  drawLeft(buf, 28, 146, C_GRAY, 1);
+
+  // 4. Bloque Inferior: Test de Botones Físicos en Vivo (GPIO)
+  const char* btnNames[8] = {"UP", "DN", "LT", "RT", "A", "B", "SL", "ST"};
+  for (int i = 0; i < 8; i++) {
+    bool pressed = (digitalRead(BTN_PINS[i]) == LOW);
+    int bx = 28 + i * 33;
+    int by = 183;
+    tft.fillRoundRect(bx, by, 30, 17, 3, pressed ? C_YELLOW : tft.color565(20, 28, 46));
+    tft.drawRoundRect(bx, by, 30, 17, 3, pressed ? C_WHITE : C_GRAY);
+    drawCentered(btnNames[i], bx + 15, by + 9, pressed ? C_BLACK : C_WHITE, 1);
+  }
+
+  // 5. Barra inferior: Progreso para salir manteniendo B (1.2s)
+  tft.fillRect(24, 208, 272, 14, C_NAVY);
+  if (devBHoldStartMs > 0) {
+    drawLeft(langEN ? "Hold [B] to exit:" : "Manteniendo [B]:", 28, 211, C_YELLOW, 1);
+    tft.fillRoundRect(142, 211, 148, 8, 3, tft.color565(20, 28, 46));
+    int fillW = constrain((int)(((now - devBHoldStartMs) * 148) / 1200), 4, 148);
+    tft.fillRoundRect(142, 211, fillW, 8, 3, C_YELLOW);
+  } else {
+    drawCentered(langEN ? "Hold [B] 1.2s to Exit  |  Live" : "Manten [B] 1.2s p/ salir | En vivo", 160, 215, C_GRAY, 1);
+  }
+}
+
+void drawDevMonitorOverlay() {
+  tft.fillRoundRect(14, 14, 292, 212, 8, C_NAVY);
+  tft.drawRoundRect(14, 14, 292, 212, 8, C_CYAN);
+  drawCentered(langEN ? "SYSTEM MONITOR" : "MONITOR DE SISTEMA", 154, 28, C_YELLOW, 2);
+
+  // Marcos estáticos de las 4 tarjetas
+  tft.fillRoundRect(22, 44, 134, 66, 5, C_CARD);
+  tft.drawRoundRect(22, 44, 134, 66, 5, C_BLUE);
+  drawLeft(langEN ? "MCU & THERMAL" : "MCU & TERMICA", 28, 48, C_CYAN, 1);
+
+  tft.fillRoundRect(164, 44, 134, 66, 5, C_CARD);
+  tft.drawRoundRect(164, 44, 134, 66, 5, C_BLUE);
+  drawLeft(langEN ? "MEMORY & TFT" : "MEMORIA & TFT", 170, 48, C_CYAN, 1);
+
+  tft.fillRoundRect(22, 116, 276, 44, 5, C_CARD);
+  tft.drawRoundRect(22, 116, 276, 44, 5, C_BLUE);
+  drawLeft(langEN ? "DUAL-CORE & I2S AUDIO (44.1kHz)" : "NUCLEOS & AUDIO I2S (44.1kHz)", 28, 120, C_CYAN, 1);
+
+  tft.fillRoundRect(22, 166, 276, 39, 5, C_CARD);
+  tft.drawRoundRect(22, 166, 276, 39, 5, C_BLUE);
+  drawLeft(langEN ? "LIVE GPIO BUTTON TEST" : "BOTONES EN VIVO (GPIO)", 28, 170, C_CYAN, 1);
+
+  drawDevMonitorDynamic();
+}
+
 // ============================================================================
 // 9. LÓGICA DE ENTRADA Y ACTUALIZACIÓN (NÚCLEO 0)
 // ============================================================================
 void handleInput(ButtonId btn) {
   if (btn == B_NONE || state == STATE_BOOT || state == STATE_SLEEP) return;
+
+  if (overlay == OV_DEV_MONITOR) {
+    // Todos los botones (incluido B con toque corto) solo hacen feedback para probar GPIO;
+    // salir requiere mantener B presionado 1.2s (gestionado en updateSystem)
+    playToneAsync(760, 25);
+    overlayPartialRedraw = true;
+    return;
+  }
 
   if (overlay == OV_LEVEL_SELECT) {
     int maxItems = (state == STATE_GAME_WORM) ? WORM_LEVEL_COUNT : 3;
@@ -1491,7 +1666,6 @@ void handleInput(ButtonId btn) {
       } else if (settingsIndex == 2) {
         langEN = !langEN;
         playToneAsync(950, 45);
-        // Cambio de idioma actualiza también el título superior de Ajustes
         fullRedraw = true;
         return;
       }
@@ -1574,7 +1748,7 @@ void handleInput(ButtonId btn) {
         fullRedraw = true;
       }
     } else {
-      if (btn == B_LEFT || btn == B_RIGHT) {
+      if (btn == B_RIGHT || btn == B_LEFT) {
         menuSysIndex = 1 - menuSysIndex;
         playToneAsync(600, 30);
         menuDockDirty = true;
@@ -1832,6 +2006,31 @@ void updateSystem() {
   if (state == STATE_SLEEP) return;
 
   unsigned long now = millis();
+  devLoopCounter++;
+  if (now - devFpsSampleMs >= 500) {
+    devMeasuredHz = (int)((devLoopCounter * 1000UL) / max(1UL, now - devFpsSampleMs));
+    devLoopCounter = 0;
+    devFpsSampleMs = now;
+  }
+
+  // Atajo oculto en el Menú Principal: mantener SELECT + ARRIBA por 1.0s
+  if (state == STATE_MENU && overlay == OV_NONE) {
+    bool selHeld = (digitalRead(BTN_SELECT) == LOW);
+    bool upHeld  = (digitalRead(BTN_UP) == LOW);
+    if (selHeld && upHeld) {
+      if (menuDevHoldStartMs == 0) {
+        menuDevHoldStartMs = now;
+      } else if (now - menuDevHoldStartMs >= 1000) {
+        menuDevHoldStartMs = 0;
+        openDevMonitor(now);
+        return;
+      }
+    } else {
+      menuDevHoldStartMs = 0;
+    }
+  } else {
+    menuDevHoldStartMs = 0;
+  }
 
   if (state == STATE_MENU && overlay == OV_NONE && menuAnimOffset != 0) {
     if (menuAnimOffset > 0) {
@@ -1844,6 +2043,46 @@ void updateSystem() {
   }
 
   if (overlay != OV_NONE) {
+    if (overlay == OV_DEV_MONITOR) {
+      // Salir manteniendo B presionado durante 1.2 segundos
+      bool bHeld = (digitalRead(BTN_B) == LOW);
+      if (bHeld) {
+        if (devBHoldStartMs == 0) {
+          devBHoldStartMs = now;
+        }
+        unsigned long heldMs = now - devBHoldStartMs;
+        if (heldMs >= 1200) {
+          devBHoldStartMs = 0;
+          lastDevHoldStep = -1;
+          overlay = OV_NONE;
+          btnLastState[B_B] = LOW;
+          btnLastDebounce[B_B] = now;
+          playToneAsync(523, 50);
+          playToneAsync(392, 70);
+          fullRedraw = true;
+          return;
+        }
+        int step = (int)((heldMs * 20) / 1200);
+        if (step != lastDevHoldStep) {
+          lastDevHoldStep = step;
+          overlayPartialRedraw = true;
+        }
+      } else if (devBHoldStartMs != 0) {
+        devBHoldStartMs = 0;
+        lastDevHoldStep = -1;
+        overlayPartialRedraw = true;
+      }
+
+      uint8_t mask = 0;
+      for (int i = 0; i < 8; i++) {
+        if (digitalRead(BTN_PINS[i]) == LOW) mask |= (1 << i);
+      }
+      if (mask != lastDevBtnMask || (now - lastDevUpdateMs >= 200)) {
+        lastDevBtnMask = mask;
+        lastDevUpdateMs = now;
+        overlayPartialRedraw = true;
+      }
+    }
     if (state == STATE_GAME_MEMORICE && memTimeLimit > 0) {
       memStartMs += 16;
     }
@@ -1856,15 +2095,31 @@ void updateSystem() {
       bootJingleSent = true;
       playBootJingle();
     }
+
+    // Acceso tipo BIOS al arrancar: mantener SELECT + ARRIBA durante el boot
+    if (!bootBiosTriggered && (digitalRead(BTN_SELECT) == LOW) && (digitalRead(BTN_UP) == LOW)) {
+      bootBiosTriggered = true;
+      playToneAsync(1046, 55);
+      playToneAsync(1318, 85);
+      partialRedraw = true;
+    }
+
     int pct = min(100, (int)((elapsed * 100) / 1600));
-    if (pct / 5 != lastBootStep) {
+    if (pct / 5 != lastBootStep || bootBiosTriggered != prevBootBiosTriggered) {
       lastBootStep = pct / 5;
       partialRedraw = true;
     }
     if (elapsed >= 1900) {
-      state = STATE_TITLE;
-      lastTitleBlink = true;
-      fullRedraw = true;
+      if (bootBiosTriggered) {
+        state = STATE_MENU;
+        menuRow = 0;
+        menuAnimOffset = 0;
+        openDevMonitor(now);
+      } else {
+        state = STATE_TITLE;
+        lastTitleBlink = true;
+        fullRedraw = true;
+      }
     }
   }
   else if (state == STATE_TITLE) {
@@ -2002,7 +2257,10 @@ void renderFrame() {
 
     tft.forceLandscape320x240();
 
-    if (state == STATE_BOOT) drawBoot(max(0, lastBootStep * 5));
+    if (state == STATE_BOOT) {
+      prevBootBiosTriggered = bootBiosTriggered;
+      drawBoot(max(0, lastBootStep * 5));
+    }
     else if (state == STATE_TITLE) drawTitle(lastTitleBlink);
     else if (state == STATE_MENU) drawMenu();
     else if (state == STATE_INSTRUCTIONS) {
@@ -2021,6 +2279,7 @@ void renderFrame() {
       }
       else if (overlay == OV_SETTINGS) drawSettingsOverlay();
       else if (overlay == OV_LEVEL_SELECT) drawLevelSelectOverlay();
+      else if (overlay == OV_DEV_MONITOR) drawDevMonitorOverlay();
     }
   }
   else if (overlay != OV_NONE && overlayPartialRedraw) {
@@ -2030,12 +2289,17 @@ void renderFrame() {
     if (overlay == OV_PAUSE) drawPauseItems();
     else if (overlay == OV_SETTINGS) drawSettingsBody();
     else if (overlay == OV_LEVEL_SELECT) drawLevelSelectList();
+    else if (overlay == OV_DEV_MONITOR) drawDevMonitorDynamic();
   }
   else if (partialRedraw && overlay == OV_NONE) {
     partialRedraw = false;
     tft.forceLandscape320x240();
 
     if (state == STATE_BOOT) {
+      if (bootBiosTriggered != prevBootBiosTriggered) {
+        prevBootBiosTriggered = bootBiosTriggered;
+        drawBootSubtitle(bootBiosTriggered);
+      }
       drawBootBar(lastBootStep * 5);
     }
     else if (state == STATE_TITLE) {
@@ -2078,6 +2342,9 @@ void setup() {
 
   randomSeed(analogRead(28));
   bootStartMs = millis();
+  devFpsSampleMs = bootStartMs;
+  bootBiosTriggered = false;
+  prevBootBiosTriggered = false;
   fullRedraw = true;
 }
 
