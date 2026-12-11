@@ -4,17 +4,17 @@
 
 Proyecto semestral del curso **IND474 · Diseño y Prototipo para el Desarrollo de Productos Físicos** · Universidad Adolfo Ibáñez, Facultad de Ingeniería y Ciencias · 2026, segundo semestre · Profesor: Sebastián Duarte.
 
-> **Estado (3-dic-2026):** PCB v1.0 fabricada (5 placas, JLCPCB, USD 8.88 sin envío). Placa 2 en bring-up por etapas: módulo, DAC y 6 de 8 botones probados; falta la pantalla. Firmware del juego y carcasa en curso. Entrega final: evaluación en mesa (Semana 15).
+> **Estado (11-dic-2026):** Prototipo funcional ensamblado en carcasa impresa en 3D con PCB v1.0 fabricada (JLCPCB): pantalla TFT ILI9341 (320×240), audio I2S y los 8 botones operativos. Firmware Dual-Core completo (`Firmware_KIDBOX`, rama `v3-release`) con 3 juegos cognitivos, limitador parental de tiempo, Monitor de Sistema navegable (`SELECT + B`), modo suspensión y *Easter egg* de DOOM. Validación piloto completada con 2 niños (6 y 8 años) y 1 apoderada.
 
 ---
 
 ## Carta de presentación
 
-Somos un equipo de cuatro estudiantes de Ingeniería Civil Industrial de la UAI. Este repositorio reúne el trabajo de nuestro proyecto semestral: el diseño y prototipo de **KIDBOX**, un producto físico que nace de una pregunta simple: ¿qué le pueden pasar los padres a su hijo cuando hoy le pasan el celular o la tablet?
+Somos un equipo de cuatro estudiantes de Ingeniería Civil Industrial e Informática de la UAI. Este repositorio reúne el trabajo de nuestro proyecto semestral: el diseño y prototipo de **KIDBOX**, un producto físico que nace de una pregunta simple: ¿qué le pueden pasar los padres a su hijo cuando hoy le pasan el celular o la tablet?
 
 Partimos del problema y no de la tecnología. Revisamos estudios sobre el uso de pantallas en la infancia, sobre por qué los padres las entregan y sobre qué tipo de juegos pueden aportar al desarrollo cognitivo. De ahí salió un concepto: una consola cerrada, sin internet ni tienda de aplicaciones, con pocos juegos elegidos por su objetivo y con un límite de tiempo que pone la propia consola, no el adulto.
 
-A lo largo del semestre vamos a llevar ese concepto a un prototipo funcional que integra electrónica (PCB propia), programación (firmware y juegos) y diseño mecánico (carcasa impresa en 3D), y lo vamos a probar con niños y padres reales. Aquí documentamos cada etapa: lo que investigamos, lo que decidimos y por qué.
+A lo largo del semestre llevamos ese concepto a un prototipo funcional que integra electrónica (PCB propia), programación (firmware Dual-Core y juegos) y diseño mecánico (carcasa impresa en 3D), validándolo con niños y padres reales. Aquí documentamos cada etapa: lo que investigamos, lo que decidimos y por qué.
 
 ## Equipo
 
@@ -47,17 +47,16 @@ La exposición temprana se asocia con retrasos de comunicación y con más rabia
 
 ### 2. Usuario y cliente
 
-- **Usuario:** niños y niñas de 6 a 10 años. Es la edad en que empieza el uso habitual de dispositivos y aún no llega el celular propio, y corresponde a la etapa de operaciones concretas de Piaget. El rango se validará en las pruebas con usuarios.
+- **Usuario:** niños y niñas de 6 a 10 años (palma de 76–95 mm de largo × 64–76 mm de ancho). Es la edad en que empieza el uso habitual de dispositivos y aún no llega el celular propio, correspondiendo a la etapa de operaciones concretas de Piaget. Validado en pruebas piloto con usuarios de 6 y 8 años.
 - **Cliente:** madres, padres y cuidadores. Quien compra no es quien usa.
 
-### 3. Desafíos técnicos detectados en la factibilidad
+### 3. Desafíos técnicos resueltos en el desarrollo
 
-- El parlante disponible en el DEC (CEET120B085) es de 12 V, así que no sirve como parlante definitivo.
-- No se puede conectar la batería LiPo directo al microcontrolador: hay que resolver carga y regulación según la placa exacta que se use.
-- No hay un D-pad listo en el inventario. Para el prototipo se resuelve con 4 tact switches y una pieza impresa en 3D.
-- La PCB de referencia (ESP32-Emu-Turbo) es de 4 capas con componentes SMD, un nivel de complejidad que hay que contrastar con el calendario del curso.
+- El parlante disponible en el DEC (CEET120B085) era de 12 V, por lo que se optó por salida de audio mediante DAC I2S con limitación de amplitud por firmware para proteger la audición infantil.
+- La gestión de carga y regulación de batería LiPo se resolvió integrando la placa Waveshare RP2350-Plus, que incorpora cargador USB-C nativo.
+- La cruceta y botonera se implementaron con 8 tact switches THT y capuchones impresos en 3D sobre una PCB propia de 2 capas fabricada en JLCPCB.
 
-El análisis completo está en [Ideación de Conceptos y factibilidad.pdf](Documentacion/Ideación%20de%20Conceptos%20y%20factibilidad.pdf).
+El análisis preliminar está en [Ideación de Conceptos y factibilidad.pdf](Documentacion/Ideación%20de%20Conceptos%20y%20factibilidad.pdf).
 
 ---
 
@@ -65,18 +64,13 @@ El análisis completo está en [Ideación de Conceptos y factibilidad.pdf](Docum
 
 ### Concepto
 
-- **Dispositivo cerrado:** sin WiFi, sin tienda de aplicaciones, sin video ni publicidad.
-- **Controles físicos** (cruceta y botones) en lugar de pantalla táctil, para evitar la lógica del scroll.
-- **Biblioteca de 3 a 4 juegos**, cada uno con un objetivo: atención sostenida, planificación y memoria de trabajo.
-- **Sesiones de 15 a 30 minutos** con aviso previo y cierre automático. La consola pone el límite, no el adulto.
-- **Diseño que acompaña la frustración:** deshacer, pistas y dificultad adaptativa, sin cronómetro ni pantalla de game over.
-- **Sin mecánicas de retención:** sin rachas, recompensas variables ni reproducción automática.
-
-KIDBOX no se presenta como herramienta para calmar al niño en una crisis, ni como un producto que "mejora la concentración". Se presenta como un producto diseñado a partir de la evidencia, cuyo efecto mediremos en las pruebas con usuarios.
+- **Dispositivo cerrado:** sin WiFi, sin Bluetooth abierto, sin tienda de aplicaciones, sin video ni publicidad.
+- **Controles físicos** (cruceta de 4 direcciones + `A`, `B`, `SELECT`, `START`) en lugar de pantalla táctil, para evitar la lógica del scroll.
+- **Biblioteca de 3 juegos cognitivos**, cada uno con un objetivo específico: memoria auditiva y ritmo, memoria visual y atención sostenida, y lógica espacial/planificación.
+- **Limitador parental de sesión integrado:** configurable con aviso visual/sonoro y transición automática a modo suspensión (`Sleep`), delegando el límite a la consola y no al adulto.
+- **Diseño que acompaña la frustración:** dificultad progresiva desbloqueable, sin penalización punitiva ni mecánicas adictivas de retención.
 
 ### Diferenciación
-
-No encontramos en el mercado chileno un dispositivo que combine las cuatro características de KIDBOX.
 
 | Producto | Juego | Objetivo cognitivo o emocional | Sin internet abierto | Dispositivo propio |
 | :-- | :-: | :-: | :-: | :-: |
@@ -87,20 +81,18 @@ No encontramos en el mercado chileno un dispositivo que combine las cuatro carac
 | LeapFrog / VTech | Sí | Solo académico | Sí | Sí |
 | **KIDBOX** | **Sí** | **Sí** | **Sí** | **Sí** |
 
-### Cómo lo vamos a construir
+### Arquitectura del sistema construido
 
-| Área | Propuesta |
+| Área | Implementación definitiva |
 | :-- | :-- |
-| Interacción | Táctil (cruceta y botones), visual (pantalla a color) y auditiva (efectos y aviso de fin de sesión). |
-| Hardware | Microcontrolador Waveshare RP2350-Plus, pantalla TFT ILI9341 de 2.4", 9 botones, DAC de audio con salida para audífonos, batería con carga USB-C y PCB propia. |
-| Software | Firmware con menú, temporizador de sesión y biblioteca de 3 a 4 juegos con dificultad adaptativa. |
-| Carcasa | Impresa en 3D, pensada para manos de niños de 6 a 10 años. |
+| Interacción | Táctil (cruceta + 4 botones de acción/sistema), visual (TFT 2.4" 320×240 a color) y auditiva (síntesis I2S de 44.1 kHz). |
+| Hardware | Waveshare RP2350-Plus (Dual-Core), pantalla TFT ILI9341 2.4", 8 botones físicos, DAC de audio I2S, batería LiPo 3.7 V con carga USB-C y PCB v1.0 de 2 capas. |
+| Firmware (`Firmware_KIDBOX`) | Arquitectura **Dual-Core** en C++ (Arduino/PlatformIO): **Núcleo 0** gestiona botones con debounce, lógica de juegos, renderizado incremental sin parpadeo, menús bilingües (ES/EN), modo suspensión y limitador parental de tiempo; **Núcleo 1** genera audio I2S en tiempo real mediante cola lock-free con tope máximo de seguridad (`-30 dBFS`). |
+| Biblioteca de juegos | **1. Notas Musicales** (secuencias auditivas en 3 dificultades con aceleración progresiva), **2. Memorice** (pares visuales en 3 niveles desbloqueables) y **3. Apple Worm** (15 niveles de puzles espaciales con gravedad). |
+| Diagnóstico y extras | **Monitor de Sistema (`SELECT + B`)** navegable con telemetría en vivo (temperatura MCU, RAM, FPS), configuración del limitador parental (1–10 min ON/OFF) y prueba interactiva de botones GPIO; **Modo Suspensión (`SELECT + START`)**; y *Easter egg* de **DOOM** desbloqueable en la pantalla de título (`Abajo, Abajo, Izquierda, Derecha, B, A`). |
+| Carcasa y validación | Carcasa ergonómica impresa en 3D validada con usuarios de 6 y 8 años y apoderada (pendiente rotulado físico de botones como mejora post-piloto). |
 
-**Base técnica.** Entre dos proyectos open source evaluados elegimos **[ESP32-Emu-Turbo](https://github.com/pjcau/esp32-emu-turbo)** (Concepto A), porque documenta las tres áreas que exige el curso (PCB, firmware y carcasa) y su hardware ya fue validado físicamente. Descartamos **[Cihaz Console](https://github.com/aid-buildandlearn/Cihaz-Console)** (Concepto B) porque usa componentes que no tenemos y tiene la microSD deshabilitada en el firmware. Dada la complejidad de la placa de referencia, estamos evaluando una versión simplificada de la PCB para el prototipo.
-
-**Actualización (13-oct, con el profesor).** Para simplificar la PCB, la base técnica pasó a ser **[Game★Mite](https://github.com/thwill1000/mmbasic-gamemite)** (CC BY 4.0): una placa portadora de módulos, de 2 capas y toda con componentes THT, con una Waveshare RP2350-Plus (que trae cargador de batería), una pantalla ILI9341 de 2.4", un DAC de audio con salida para audífonos (sin parlante) y formato horizontal. El diseño de la PCB está en [`hardware/`](hardware/).
-
-**Fuentes de juegos.** [Simon Tatham's Portable Puzzle Collection](https://www.chiark.greenend.org.uk/~sgtatham/puzzles/) (MIT, puzzles con deshacer y pistas), juegos open source de Game Boy como Tobu Tobu Girl Deluxe, 2048-gb y Petris, y [GCompris](https://gcompris.net/) (KDE, AGPL) como fuente de mecánicas de memoria, lógica y secuencias.
+**Base técnica.** Para simplificar la fabricación frente a la referencia inicial (*ESP32-Emu-Turbo*), la PCB se basó en **[Game★Mite](https://github.com/thwill1000/mmbasic-gamemite)** (CC BY 4.0): placa portadora de 2 capas con componentes THT, Waveshare RP2350-Plus, pantalla ILI9341 de 2.4" y salida de audio DAC en formato horizontal. El diseño está en [`hardware/`](hardware/).
 
 ---
 
@@ -108,13 +100,13 @@ No encontramos en el mercado chileno un dispositivo que combine las cuatro carac
 
 | Lo que pide la evaluación | Dónde está | Estado |
 | :-- | :-- | :-- |
-| Perfil de usuario, requisitos y trazabilidad | [DECISIONES.md](DECISIONES.md) | 🟡 Plantilla: falta evidencia de 3 personas |
+| Perfil de usuario, requisitos y trazabilidad | [DECISIONES.md](DECISIONES.md) | ✅ Evidencia E1–E3 integrada (completar mediciones físicas exactas) |
 | Placa: KiCad, BOM, gerbers | [hardware/](hardware/) | ✅ |
 | Cambios respecto del diseño | [hardware/CAMBIOS.md](hardware/CAMBIOS.md) | ✅ |
-| Bring-up con mediciones y fotos | [hardware/bringup/](hardware/bringup/) | 🟡 Faltan consumo, fotos macro y log |
-| Firmware, archivo de pines y cómo cargarlo | [firmware/](firmware/) | 🟡 Pruebas listas; falta el juego |
-| CAD, STL, probeta y CMF | [cad/](cad/) | 🟡 Fusion listo; faltan STL, probeta y CMF |
-| Experiencia de uso (2 personas) | [experiencia/](experiencia/) | ☐ Plantilla |
+| Bring-up con mediciones y fotos | [hardware/bringup/](hardware/bringup/) | 🟡 Hardware completo validado (pantalla, audio, 8 botones); falta log de consumo y fotos macro |
+| Firmware, archivo de pines y cómo cargarlo | [Firmware_KIDBOX/](Firmware_KIDBOX/) · [firmware/](firmware/) | ✅ Firmware Dual-Core completo (3 juegos, limitador, monitor, suspensión y DOOM) |
+| CAD, STL, probeta y CMF | [cad/](cad/) | 🟡 Carcasa impresa y probada; agregar rotulado físico de botones (`A/B/SELECT/START`) |
+| Experiencia de uso (usuarios y cliente) | [experiencia/](experiencia/) | 🟡 Piloto documentado (2 niños de 6 y 8 años + 1 madre); ampliar a N=5 si exige rúbrica |
 | Presentación en PDF | [docs/KIDBOX_presentacion_final.pdf](docs/KIDBOX_presentacion_final.pdf) | ✅ |
 
 ### Pinout (igual al esquemático, ver [firmware/pines.h](firmware/pines.h))
@@ -137,7 +129,7 @@ Botones con pull-up interno (apretado = LOW). Pantalla con `tft.setRotation(3)`.
 
 1. **Fabricar la placa:** subir [hardware/fabricacion/KIDBOX_gerbers_v1.0.zip](hardware/fabricacion/KIDBOX_gerbers_v1.0.zip) a JLCPCB (2 capas, 1.6 mm). Ver [hardware/README.md](hardware/README.md#pedido-en-jlcpcb).
 2. **Comprar y soldar:** BOM en [hardware/KIDBOX/BOM_compra.csv](hardware/KIDBOX/BOM_compra.csv). Orden de soldadura en [hardware/README.md](hardware/README.md#orden-de-soldadura) y armado por etapas en [hardware/bringup/](hardware/bringup/).
-3. **Cargar el firmware:** [firmware/README.md](firmware/README.md).
+3. **Cargar el firmware:** compilar y subir `Firmware_KIDBOX/` con PlatformIO (`pio run -t upload` con la placa en modo `BOOTSEL`).
 4. **Imprimir la carcasa:** [cad/README.md](cad/README.md).
 5. **Alimentación:** el prototipo funciona enchufado al USB-C del módulo (cargador o power bank). La batería LiPo 103450 prevista no se conectó porque no se consiguió un adaptador para el conector BAT del RP2350-Plus ([CAMBIOS.md](hardware/CAMBIOS.md), cambio 6). Si se agrega, **medir la polaridad con el multímetro antes de conectar**.
 
