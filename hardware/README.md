@@ -1,5 +1,10 @@
 # KIDBOX — PCB v1.0
 
+> **Qué se montó de verdad en la placa 2 (la de la consola).** No se soldaron **SW10** (sin interruptor: la consola enciende al conectar
+> el USB-C), **C2, C3 ni C4**, y **la batería no se conectó** (no se consiguió el adaptador). La consola funciona solo por USB-C.
+> Detalle y motivos en [CAMBIOS.md](CAMBIOS.md). Este README describe el diseño v1.0 completo; quien la arme puede omitir esas piezas.
+> **Ojo:** en la placa 1 se quemó un módulo; leer [CAMBIOS.md](CAMBIOS.md) antes de energizar.
+
 > ## Versión de fabricación v1.0 (27-oct-2026)
 > Los Gerbers de `fabricacion/KIDBOX_gerbers_v1.0.zip` son la versión para pedir a JLCPCB. Aprobada en la revisión 2 del profesor
 > (26-oct), con las pistas a 45° y la prueba 1:1 de la 150 × 70 hecha el 27-oct.

@@ -10,9 +10,25 @@ Responsable: **Benjamín Fernández**
 | `fusion360/KIDBOX_BACKUP.f3z` | Respaldo | ✅ |
 | `fusion360/final.rar` | Carcasa con botones (17-nov) *(describir el contenido)* | ✅ |
 | STEP de la PCB | Exportado desde KiCad (`hardware/KIDBOX/KIDBOX.kicad_pcb` → *Archivo → Exportar → STEP*) | ☐ |
-| `stl/` | Un STL por pieza | ☐ |
+| `Carcasa/` | Un STL por pieza (ver *Piezas STL*) | ✅ |
 | Probeta | Holguras de botones: tabla abajo, fotos en `fotos_impresion/`, STL en `stl/botones_v2/` (sin subir) | 🟡 |
 | `cmf/` | Ficha CMF (1 página) y render | ☐ |
+
+## Piezas STL
+
+Los STL de [`Carcasa/`](Carcasa/) tienen nombres de exportación; esta es la pieza que corresponde a cada uno (medidas de la caja que los contiene).
+
+| Archivo | Pieza | Medidas (mm) | Cantidad |
+| :-- | :-- | :-- | :-: |
+| `SD_AM_105_11.stl` | Tapa frontal (ventana de pantalla, cruceta, A/B, SELECT/START) | 186 × 88 × 12,7 | 1 |
+| `SD_AM_105_21.stl` | Tapa trasera | 186 × 88 × 19,6 | 1 |
+| `SD_AM_105_31.stl` | Tapa de la batería | 39,6 × 67,6 × 1,2 | 1 |
+| `SD_AM_105_41.stl` | Bloque de 12 × 7 mm *(confirmar con Benjamín qué es)* | 12 × 7 × 9,6 | 1 |
+| `SD_AM_105_51.stl` | Cruceta | 30 × 30 × 14,7 | 1 |
+| `SD_AM_105_61.stl` | Balancín A/B | 24,2 × 24,2 × 14,7 (en diagonal) | 1 |
+| `SD_AM_105_72.stl` | Capuchón SELECT/START | 10 × 10 × 8,8 | 2 |
+
+La cruceta y el balancín de estos STL son la versión 1. Las versiones con la holgura corregida de la probeta están en `stl/botones_v2/`.
 
 ## Línea de partición
 

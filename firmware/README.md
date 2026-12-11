@@ -1,8 +1,11 @@
-# Firmware KIDBOX
+# Firmware KIDBOX: archivo de pines y pruebas de la placa
+
+> **El firmware de la consola (menú, juegos, límite de sesión) está en [`../Firmware_KIDBOX/`](../Firmware_KIDBOX/)** y se carga con PlatformIO; ver *Cómo reproducirlo* en el [README principal](../README.md#cómo-reproducirlo).
+> Esta carpeta tiene el archivo de pines y los sketches para probar la placa por etapas (Arduino IDE + Adafruit ILI9341).
 
 Responsable: **Jorge Becerra** (juego) · Pruebas de bring-up: Daniel Pizarro
 
-## Cómo compilar y cargar
+## Cómo compilar y cargar las pruebas
 
 1. **Arduino IDE 2.x** → *Preferencias* → URL adicional de tarjetas:
    `https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json`
@@ -33,7 +36,7 @@ arduino-cli upload  --fqbn rp2040:rp2040:generic_rp2350 -p COM5 firmware/pruebas
 | 3 | Botones | `pruebas/prueba_botones` | 🟡 6 de 8 (27-nov) |
 | 4 | Pantalla | `pruebas/prueba_pantalla_check` | ☐ |
 | 5 | Audio | `pruebas/prueba_dac_check` | ✅ 27-nov (suena) |
-| 6 | **Lazo principal: el juego** | `juego/` *(pendiente, Jorge)* | ☐ |
+| 6 | **Lazo principal: el juego** | [`../Firmware_KIDBOX/`](../Firmware_KIDBOX/) | ✅ 7-dic (en la carcasa) |
 
 ## Pruebas de bring-up (`pruebas/`)
 
@@ -45,12 +48,10 @@ arduino-cli upload  --fqbn rp2040:rp2040:generic_rp2350 -p COM5 firmware/pruebas
 | `prueba_dac_check` | Cortos y puentes en I2S, canal izquierdo y derecho, volumen, escala y temperatura. |
 | `prueba_kidbox_completa` | Las 5 etapas juntas (incluye `voces.h`). |
 
-## Juego (`juego/`) — por completar
+## Juego
 
-- [ ] Código del juego en `juego/`, usando `#include "../pines.h"` (o una copia de `pines.h` en la carpeta del sketch)
-- [ ] Qué juego es y qué objetivo cognitivo tiene
-- [ ] Controles: qué hace cada botón
-- [ ] Límite de sesión (15–30 min con aviso)
+El juego está en [`../Firmware_KIDBOX/`](../Firmware_KIDBOX/): 3 juegos (Notas Musicales, Memorice y Apple Worm), límite de sesión configurable en el Monitor de Sistema (`SELECT + B`) y suspensión (`SELECT + START`). Los controles están en el [README principal](../README.md#controles).
+
 - [x] Video del producto funcionando: [videos/2026-12-07_jugando_en_carcasa.mp4](videos/2026-12-07_jugando_en_carcasa.mp4) (consola cerrada, jugando) y [videos/2026-12-07_menu_y_monitor_en_carcasa.mp4](videos/2026-12-07_menu_y_monitor_en_carcasa.mp4) (menú y monitor del sistema)
 
 Notas para el juego:

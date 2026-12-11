@@ -4,7 +4,7 @@
 
 Proyecto semestral del curso **IND474 · Diseño y Prototipo para el Desarrollo de Productos Físicos** · Universidad Adolfo Ibáñez, Facultad de Ingeniería y Ciencias · 2026, segundo semestre · Profesor: Sebastián Duarte.
 
-> **Estado (11-dic-2026):** Prototipo funcional ensamblado en carcasa impresa en 3D con PCB v1.0 fabricada (JLCPCB): pantalla TFT ILI9341 (320×240), audio I2S y los 8 botones operativos. Firmware Dual-Core completo (`Firmware_KIDBOX`, rama `v3-release`) con 3 juegos cognitivos, limitador parental de tiempo, Monitor de Sistema navegable (`SELECT + B`), modo suspensión y *Easter egg* de DOOM. Validación piloto completada con 2 niños (6 y 8 años) y 1 apoderada.
+> **Estado (11-dic-2026):** Prototipo funcional ensamblado en carcasa impresa en 3D con PCB v1.0 fabricada (JLCPCB): pantalla TFT ILI9341 (320×240), audio I2S y los 8 botones operativos. Firmware Dual-Core completo ([`Firmware_KIDBOX/`](Firmware_KIDBOX/)) con 3 juegos cognitivos, limitador parental de tiempo, Monitor de Sistema navegable (`SELECT + B`), modo suspensión y *Easter egg* de DOOM. Validación piloto completada con 2 niños (6 y 8 años) y 1 apoderada.
 
 ---
 
@@ -86,7 +86,7 @@ El análisis preliminar está en [Ideación de Conceptos y factibilidad.pdf](Doc
 | Área | Implementación definitiva |
 | :-- | :-- |
 | Interacción | Táctil (cruceta + 4 botones de acción/sistema), visual (TFT 2.4" 320×240 a color) y auditiva (síntesis I2S de 44.1 kHz). |
-| Hardware | Waveshare RP2350-Plus (Dual-Core), pantalla TFT ILI9341 2.4", 8 botones físicos, DAC de audio I2S, batería LiPo 3.7 V con carga USB-C y PCB v1.0 de 2 capas. |
+| Hardware | Waveshare RP2350-Plus (Dual-Core), pantalla TFT ILI9341 2.4", 8 botones físicos, DAC de audio I2S, PCB v1.0 de 2 capas. Alimentación por el USB-C del módulo: la batería LiPo prevista no se conectó ([CAMBIOS.md](hardware/CAMBIOS.md), cambio 6). |
 | Firmware (`Firmware_KIDBOX`) | Arquitectura **Dual-Core** en C++ (Arduino/PlatformIO): **Núcleo 0** gestiona botones con debounce, lógica de juegos, renderizado incremental sin parpadeo, menús bilingües (ES/EN), modo suspensión y limitador parental de tiempo; **Núcleo 1** genera audio I2S en tiempo real mediante cola lock-free con tope máximo de seguridad (`-30 dBFS`). |
 | Biblioteca de juegos | **1. Notas Musicales** (secuencias auditivas en 3 dificultades con aceleración progresiva), **2. Memorice** (pares visuales en 3 niveles desbloqueables) y **3. Apple Worm** (15 niveles de puzles espaciales con gravedad). |
 | Diagnóstico y extras | **Monitor de Sistema (`SELECT + B`)** navegable con telemetría en vivo (temperatura MCU, RAM, FPS), configuración del limitador parental (1–10 min ON/OFF) y prueba interactiva de botones GPIO; **Modo Suspensión (`SELECT + START`)**; y *Easter egg* de **DOOM** desbloqueable en la pantalla de título (`Abajo, Abajo, Izquierda, Derecha, B, A`). |
@@ -125,12 +125,25 @@ El análisis preliminar está en [Ideación de Conceptos y factibilidad.pdf](Doc
 
 Botones con pull-up interno (apretado = LOW). Pantalla con `tft.setRotation(3)`.
 
+### Controles
+
+| Botón o combinación | Qué hace |
+| :-- | :-- |
+| Cruceta | Moverse en menús y juegos |
+| `A` | Aceptar / acción |
+| `B` | Volver. Mantenido, sale del Monitor de Sistema |
+| `START` | Pausa dentro de un juego |
+| `SELECT` | Dentro de un juego: lista de dificultades o de niveles |
+| `SELECT + B` | Monitor de Sistema: temperatura, RAM, FPS, límite de sesión (1–10 min, ON/OFF) y prueba de botones |
+| `SELECT + START` | Suspender |
+| `SELECT + ARRIBA` durante el arranque | Menú BIOS oculto |
+
 ### Cómo reproducirlo
 
 1. **Fabricar la placa:** subir [hardware/fabricacion/KIDBOX_gerbers_v1.0.zip](hardware/fabricacion/KIDBOX_gerbers_v1.0.zip) a JLCPCB (2 capas, 1.6 mm). Ver [hardware/README.md](hardware/README.md#pedido-en-jlcpcb).
 2. **Comprar y soldar:** BOM en [hardware/KIDBOX/BOM_compra.csv](hardware/KIDBOX/BOM_compra.csv). Orden de soldadura en [hardware/README.md](hardware/README.md#orden-de-soldadura) y armado por etapas en [hardware/bringup/](hardware/bringup/).
-3. **Cargar el firmware:** compilar y subir `Firmware_KIDBOX/` con PlatformIO (`pio run -t upload` con la placa en modo `BOOTSEL`).
-4. **Imprimir la carcasa:** [cad/README.md](cad/README.md).
+3. **Cargar el firmware:** el firmware de la consola es [`Firmware_KIDBOX/`](Firmware_KIDBOX/) (PlatformIO, TFT_eSPI). Instalar [PlatformIO](https://platformio.org/install), conectar el USB-C manteniendo **BOOT** apretado y, desde `Firmware_KIDBOX/`, correr `pio run -t upload`. Los sketches de [`firmware/pruebas/`](firmware/pruebas/) son solo para probar la placa por etapas (Arduino IDE), no son el juego. Ver [firmware/README.md](firmware/README.md).
+4. **Imprimir la carcasa:** qué pieza es cada STL en [cad/README.md](cad/README.md#piezas-stl).
 5. **Alimentación:** el prototipo funciona enchufado al USB-C del módulo (cargador o power bank). La batería LiPo 103450 prevista no se conectó porque no se consiguió un adaptador para el conector BAT del RP2350-Plus ([CAMBIOS.md](hardware/CAMBIOS.md), cambio 6). Si se agrega, **medir la polaridad con el multímetro antes de conectar**.
 
 ### Estructura del repositorio
@@ -139,7 +152,9 @@ Botones con pull-up interno (apretado = LOW). Pantalla con `tft.setRotation(3)`.
 README.md        Este archivo: perfil, pinout, cómo reproducir
 DECISIONES.md    Decisión → requisito → evidencia
 hardware/        KiCad, BOM, gerbers, CAMBIOS.md, bringup/
-firmware/        pines.h, pruebas/ de bring-up, juego/
+Firmware_KIDBOX/ Firmware de la consola (PlatformIO): menú, 3 juegos, límite de sesión
+firmware/        pines.h y sketches de prueba de la placa (bring-up)
+Simulador_KIDBOX/ Simulador en PC (Python + pygame)
 cad/             Fusion 360, STL, probeta, CMF
 experiencia/     Prueba con usuarios, hallazgos y cambios
 docs/            Presentación final y documentos de la Semana 10
@@ -186,3 +201,14 @@ Tres entregas de avance (25 %, 35 % y 40 % de la nota de entregas) y una present
 ## Nota sobre los documentos
 
 La carpeta `Documentacion/` contiene artículos e informes de terceros usados como respaldo de la propuesta, y pertenecen a sus autores y editoriales. Los datos citados están referenciados en [KIDBOX.md](Documentacion/KIDBOX.md).
+
+## Licencia y créditos
+
+- **Placa, carcasa y documentación:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.es).
+- **Firmware y scripts** (`Firmware_KIDBOX/`, `firmware/`, `Simulador_KIDBOX/`, `hardware/scripts/`): MIT.
+- Detalle en [LICENSE](LICENSE).
+
+Créditos:
+- La PCB se basa en **[Game★Mite](https://github.com/thwill1000/mmbasic-gamemite)** de Thomas Hugo Williams (CC BY 4.0).
+- El firmware usa [arduino-pico](https://github.com/earlephilhower/arduino-pico) de Earle F. Philhower III y [TFT_eSPI](https://github.com/Bodmer/TFT_eSPI) de Bodmer.
+- Las pruebas de bring-up usan Adafruit ILI9341 y Adafruit GFX.
