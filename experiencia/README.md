@@ -31,7 +31,7 @@ Sin nombres ni fotos de caras: solo manos y el objeto.
 | Roces o incomodidad (dónde) | | | |
 | Peso del prototipo con batería (g) | | | Requisito ≤ 250 g |
 
-Fotos de agarre en `fotos_agarre/` (P1_agarre1.jpg …).
+Fotos de agarre del participante 1: [P1_agarre1.jpg](fotos_agarre/P1_agarre1.jpg) y [P1_agarre2.jpg](fotos_agarre/P1_agarre2.jpg). Del participante 2 no hay fotos, por privacidad parental.
 
 ## 4. Hallazgos (Norman)
 
@@ -45,8 +45,10 @@ Fotos de agarre en `fotos_agarre/` (P1_agarre1.jpg …).
 
 | # | Hallazgo que lo origina | Cambio | Antes | Después |
 | :-- | :-- | :-- | :-- | :-- |
-| C1 | | | `antes_despues/C1_antes.jpg` | `antes_despues/C1_despues.jpg` |
-| C2 | | | | |
-| C3 | | | | |
+| C1 | P1 (6 años): los botones no indican cuál es cuál, lo que confunde en el primer uso | Rotular los botones con su función (flechas en la cruceta, A/B, SELECT/START) | [foto](../cad/fotos_impresion/2026-12-07_carcasa_frente.jpg) | [propuesta](antes_despues/C1_despues_propuesta.jpg) *(no impresa por tiempo)* |
+| C2 | P2 (9 años): los niveles le resultaron fáciles y poco desafiantes | Equilibrar la dificultad entre niveles | — | — *(cambio de firmware, sin foto)* |
+| C3 | P2 (9 años): no le gustó usar audífonos | Agregar parlante como alternativa a los audífonos | [foto](../cad/fotos_impresion/2026-12-07_carcasa_frente.jpg) | [propuesta](antes_despues/C3_despues_propuesta.jpg) *(no impresa)* |
+
+Las imágenes «después» son las propuestas de la presentación final (lámina 10), no fotos de piezas impresas.
 
 «Para la próxima versión» no cuenta como cambio aplicado.

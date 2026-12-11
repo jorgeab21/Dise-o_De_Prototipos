@@ -11,7 +11,7 @@ Responsable: **Benjamín Fernández**
 | `fusion360/final.rar` | Carcasa con botones (17-nov) *(describir el contenido)* | ✅ |
 | STEP de la PCB | Exportado desde KiCad (`hardware/KIDBOX/KIDBOX.kicad_pcb` → *Archivo → Exportar → STEP*) | ☐ |
 | `stl/` | Un STL por pieza | ☐ |
-| `probeta/` | Probeta de holguras: STL, fotos y tabla | ☐ |
+| Probeta | Holguras de botones: tabla abajo, fotos en `fotos_impresion/`, STL en `stl/botones_v2/` (sin subir) | 🟡 |
 | `cmf/` | Ficha CMF (1 página) y render | ☐ |
 
 ## Línea de partición
@@ -20,15 +20,16 @@ Responsable: **Benjamín Fernández**
 
 ## Probeta y holguras
 
-La probeta incluye capuchón, esquina de ventana, ranura USB y poste con tornillo. Las medidas se toman con calibre.
+Medidas con calibre sobre la primera impresión de la tapa frontal y los botones (igual que la lámina 7 de la presentación final).
 
-| Elemento | Medida nominal (mm) | Medida impresa (mm) | Holgura aplicada a la carcasa (mm) |
+| Elemento | Diseño (mm) | Medido (mm) | Holgura (mm) |
 | :-- | :-- | :-- | :-- |
-| Capuchón de botón Ø9 / agujero | | | |
-| Ventana de la pantalla | | | |
-| Ranura USB-C | | | |
-| Poste M2 / agujero H1–H4 (Ø2.2) | | | |
-| Jack de 3.5 mm | | | |
+| Cruceta, ancho del brazo | 7,6 en hueco de 9,6 | 7,5 en 9,4 | 1,9 → v2: 0,8 |
+| Balancín A/B, ancho | 10,0 en hueco de 12,6 | 9,98 en 12,6 | 2,6 → v2: 0,6 |
+| Capuchón SELECT/START | Ø 7,0 en hueco de 7,6 | Quedó bien | 0,6 (sin cambio) |
+| Error de la impresora | — | −0,1 a −0,2 | Los huecos se cierran |
+
+Fotos: [cruceta impresa](fotos_impresion/2026-12-07_cruceta_impresa.jpg) · [tapa frontal impresa](fotos_impresion/2026-12-10_tapa_frontal_impresa.jpg) · video [prueba del pivote de la cruceta](videos/2026-12-07_prueba_cruceta.mp4).
 
 ## CMF y lenguaje formal
 

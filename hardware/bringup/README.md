@@ -30,6 +30,6 @@ La placa se armó por etapas: **soldar → probar**, sin avanzar si una prueba f
 ## Evidencia por subir
 
 - [ ] `fotos/` con fotos macro de las soldaduras (frente y reverso)
-- [ ] Foto con TP1 y TP2 marcados
+- [x] Foto con TP1 y TP2 marcados: [fotos/2026-12-10_tp1_tp2_marcados.jpg](fotos/2026-12-10_tp1_tp2_marcados.jpg)
 - [ ] `log_primer_arranque.txt`: salida del Monitor Serie de `autotest_modulo` en la PCB 2
 - [ ] Consumo en reposo y jugando

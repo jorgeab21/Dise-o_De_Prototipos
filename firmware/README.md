@@ -51,7 +51,7 @@ arduino-cli upload  --fqbn rp2040:rp2040:generic_rp2350 -p COM5 firmware/pruebas
 - [ ] Qué juego es y qué objetivo cognitivo tiene
 - [ ] Controles: qué hace cada botón
 - [ ] Límite de sesión (15–30 min con aviso)
-- [ ] Video del producto funcionando: `video/`, o un enlace aquí si pesa más de 50 MB
+- [x] Video del producto funcionando: [videos/2026-12-07_jugando_en_carcasa.mp4](videos/2026-12-07_jugando_en_carcasa.mp4) (consola cerrada, jugando) y [videos/2026-12-07_menu_y_monitor_en_carcasa.mp4](videos/2026-12-07_menu_y_monitor_en_carcasa.mp4) (menú y monitor del sistema)
 
 Notas para el juego:
 - Al iniciar, llamar a `tft.begin()` y `tft.setRotation(3)`. Si ningún programa controla la pantalla, sus pines quedan flotando y se pone blanca.

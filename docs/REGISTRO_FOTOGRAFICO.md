@@ -35,6 +35,7 @@ Fotos y videos del proceso, ordenados por fecha. Cada archivo está en la carpet
 | 04-dic | [2026-12-04_placa_armada_frente.jpg](../hardware/bringup/fotos/2026-12-04_placa_armada_frente.jpg) | Placa armada, frente |
 | 04-dic | [2026-12-04_placa_armada_reverso.jpg](../hardware/bringup/fotos/2026-12-04_placa_armada_reverso.jpg) | Placa armada, reverso |
 | 10-dic | [2026-12-10_placa_armada_frente.jpg](../hardware/bringup/fotos/2026-12-10_placa_armada_frente.jpg) | Placa armada, frente (versión final) |
+| 10-dic | [2026-12-10_tp1_tp2_marcados.jpg](../hardware/bringup/fotos/2026-12-10_tp1_tp2_marcados.jpg) | Placa armada con TP1 (3V3) y TP2 (GND) marcados |
 | 04-dic | [2026-12-04_placa_jugando.mp4](../hardware/bringup/videos/2026-12-04_placa_jugando.mp4) | Video: la placa sin carcasa, navegando el menú y jugando |
 
 ## Carcasa: bocetos y renders (`cad/renders/`)
@@ -68,9 +69,18 @@ Fotos y videos del proceso, ordenados por fecha. Cada archivo está en la carpet
 | Fecha | Archivo | Qué muestra |
 | :-- | :-- | :-- |
 | 07-dic | [2026-12-07_menu_y_monitor_en_carcasa.mp4](../firmware/videos/2026-12-07_menu_y_monitor_en_carcasa.mp4) | Video: menú de juegos y monitor del sistema con la consola cerrada |
+| 07-dic | [2026-12-07_jugando_en_carcasa.mp4](../firmware/videos/2026-12-07_jugando_en_carcasa.mp4) | Video: jugando con la consola cerrada |
 
 ## Prueba con usuarios (`experiencia/fotos_agarre/`)
 
 | Fecha | Archivo | Qué muestra |
 | :-- | :-- | :-- |
 | 07-dic | [P1_agarre1.jpg](../experiencia/fotos_agarre/P1_agarre1.jpg) | Agarre del participante 1. Recortada a manos y consola, sin la cara |
+| 07-dic | [P1_agarre2.jpg](../experiencia/fotos_agarre/P1_agarre2.jpg) | Agarre del participante 1, otro ángulo. Recortada a manos y consola |
+
+## Cambios propuestos tras la prueba (`experiencia/antes_despues/`)
+
+| Archivo | Qué muestra |
+| :-- | :-- |
+| [C1_despues_propuesta.jpg](../experiencia/antes_despues/C1_despues_propuesta.jpg) | Propuesta: botones rotulados (flechas, A/B, SELECT/START). No impresa |
+| [C3_despues_propuesta.jpg](../experiencia/antes_despues/C3_despues_propuesta.jpg) | Propuesta: rejilla de parlante. No impresa |
