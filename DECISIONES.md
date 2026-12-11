@@ -38,7 +38,7 @@ El registro técnico de la PCB (fases, DRC, supuestos) está en [hardware/DECISI
 | D1 | Controles físicos (cruceta y botones) en vez de pantalla táctil | Sin lógica de scroll | Investigación (Documentacion/KIDBOX.md) + E_ |
 | D2 | Formato horizontal de 150 × 70 mm | Ancho 150–170 mm, alto 70–90 mm | E_ |
 | D3 | Capuchones redondos Ø9 | R2 (alcance) | E_ |
-| D4 | Sin interruptor: se enciende al conectar la batería *(placa 2)* | R3 (encender solo) | Recomendación del profesor + E_ |
+| D4 | Sin interruptor: se enciende al conectar el USB-C *(placa 2)* | R3 (encender solo) + seguridad eléctrica | Problemas de corriente en los dos primeros intentos (módulo quemado en la placa 1) + recomendación del profesor + E_ |
 | D5 | Salida para audífonos, sin parlante | | |
-| D6 | Batería en un bolsillo de la carcasa, no pegada a la PCB | Seguridad pasiva | Sugerencia del profesor |
+| D6 | Batería en un bolsillo de la carcasa, no pegada a la PCB *(no se conectó: sin adaptador, ver hardware/CAMBIOS.md cambio 6)* | Seguridad pasiva | Sugerencia del profesor |
 | D7 | | | |

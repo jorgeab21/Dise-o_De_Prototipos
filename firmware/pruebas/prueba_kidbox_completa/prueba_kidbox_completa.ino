@@ -7,6 +7,7 @@
 //   3/5 Audio      -> tono solo IZQUIERDO, solo DERECHO y ambos (jack estéreo)
 //   4/5 Botones    -> dibujo de la consola: aprieta los 8 botones (cada uno dice su nombre)
 //   5/5 Volumen    -> melodía; A sube, B baja, START repite toda la prueba
+// Temperatura del chip por Monitor Serie (115200) al inicio y cada 5 s.
 //
 // Núcleo 0: pantalla, botones y orden de las etapas.
 // Núcleo 1: sintetizador de audio (I2S) que nunca se detiene.
@@ -61,6 +62,25 @@ const char* NOMBRES[] = {"DO", "DO", "SOL", "SOL", "LA", "LA", "SOL", "-",
 const int N_NOTAS = sizeof(NOTAS) / sizeof(NOTAS[0]);
 
 int etapa = 4;   // loop() parte en la etapa 4 (las 1-3 van en setup)
+
+// ---------- Temperatura del chip ----------
+float tInicial = 0, tMax = 0;
+
+float temperatura() {
+  float s = 0;
+  for (int k = 0; k < 8; k++) s += analogReadTemp();
+  return s / 8.0;
+}
+
+void imprimirTemp() {
+  float t = temperatura();
+  if (t > tMax) tMax = t;
+  Serial.print("T = "); Serial.print(t, 1);
+  Serial.print(" C   (inicio "); Serial.print(tInicial, 1);
+  Serial.print(", max "); Serial.print(tMax, 1); Serial.print(")");
+  if (t - tInicial > 8 || t > 50) Serial.print("   <<< SUBE DEMASIADO: desconecta el USB");
+  Serial.println();
+}
 
 // =================== AYUDAS DE PANTALLA ===================
 void textoCentrado(const char* s, int y, int tam, uint16_t color) {
@@ -284,6 +304,8 @@ void loopVolumen() {
 // =================== NÚCLEO 0 ===================
 void setup() {
   Serial.begin(115200);
+  tInicial = tMax = temperatura();
+  Serial.print("Temperatura inicial: "); Serial.print(tInicial, 1); Serial.println(" C");
 
   for (int i = 0; i < N_BTN; i++) {
     pinMode(BTN_PIN[i], INPUT_PULLUP);
@@ -309,6 +331,9 @@ void loop() {
   if (etapa == 4) loopBotones();
   else            loopVolumen();
   delay(10);                          // también sirve de anti-rebote
+
+  static unsigned long tTemp = 0;
+  if (millis() - tTemp >= 5000) { tTemp = millis(); imprimirTemp(); }
 }
 
 // =================== NÚCLEO 1: SINTETIZADOR ===================

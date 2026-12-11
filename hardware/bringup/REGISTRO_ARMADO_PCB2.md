@@ -63,7 +63,7 @@ Soldar C2, C3 (cerámicos, sin polaridad) y **C4 con + en el pad cuadrado** (pat
 | Polaridad C4 (franja − lejos del pad cuadrado) | Correcta | | ☐ |
 | TP1 ↔ TP2 en `Ω 2k` | El número sube y termina en "1" (se cargan los condensadores) | | ☐ |
 
-Notas: ________________________________________________
+Notas: **etapa no realizada.** C2, C3 y C4 no se montaron: los módulos traen su propio desacople y no se observó ruido. Ver [CAMBIOS.md](../CAMBIOS.md), cambio 5.
 
 ## Etapa 3 — Módulo RP2350-Plus soldado (sin pantalla ni DAC enchufados; no apretar botones)
 
@@ -131,24 +131,24 @@ Notas: ________________________________________________
 ### 4b — Botones
 | Prueba | Esperado | Medido | OK |
 | :--- | :--- | :--- | :--- |
-| `prueba_botones` [1] pegados y [2] puentes | Ambos OK | | ☐ |
-| Apretar los 8 | "TODOS LOS BOTONES OK" | | ☐ |
+| `prueba_botones` [1] pegados y [2] puentes | Ambos OK | OK (4-dic) | ✅ |
+| Apretar los 8 | "TODOS LOS BOTONES OK" | OK (4-dic) | ✅ |
 
 Notas 4b (27-nov): 6 de 8 soldados y OK (cruceta UP/DOWN/LEFT/RIGHT, A, B). LEFT (GP17), que falló en la placa 1, responde bien.
-Pendiente: SELECT y START (faltan pulsadores).
+~~Pendiente: SELECT y START (faltan pulsadores).~~ 4-dic: los 8 soldados y OK.
 
 ### 5b — Pantalla (**USB desconectado al enchufarla**, VCC en el pin 1)
 | Prueba | Esperado | Medido | OK |
 | :--- | :--- | :--- | :--- |
-| USB → `prueba_kidbox_completa` | Colores, marco, texto derecho (`setRotation(3)`) | | ☐ |
-| Brillo por PWM (GP26) | Cambia | | ☐ |
-| Temperatura / tacto tras 2 min | Normal | | ☐ |
+| USB → `prueba_kidbox_completa` | Colores, marco, texto derecho (`setRotation(3)`) | OK (4-dic) | ✅ |
+| Brillo por PWM (GP26) | Cambia | OK (4-dic) | ✅ |
+| Temperatura / tacto tras 2 min | Normal | 27 °C al final (4-dic) | ✅ |
 
 ### 6b — DAC (**USB desconectado al enchufarlo**, VIN abajo)
 | Prueba | Esperado | Medido | OK |
 | :--- | :--- | :--- | :--- |
-| USB → `prueba_kidbox_completa` | Audio izquierdo y derecho en audífonos | | ☐ |
-| Volumen A/B | Sube y baja, con tope | | ☐ |
+| USB → `prueba_kidbox_completa` | Audio izquierdo y derecho en audífonos | OK (4-dic) | ✅ |
+| Volumen A/B | Sube y baja, con tope | OK (4-dic) | ✅ |
 
 
 Notas 6b (27-nov): DAC soldado en la PCB 2, suena en ambos lados, checks [1][2] OK, sin puentes en G/R/G/L.
@@ -162,13 +162,13 @@ Pendiente: confirmar la separación de canales con otros audífonos estéreo.
 
 | Prueba | Esperado | Medido | OK |
 | :--- | :--- | :--- | :--- |
-| `prueba_kidbox_completa` las 5 etapas | Todo OK | | ☐ |
+| `prueba_kidbox_completa` las 5 etapas | Todo OK | OK (4-dic), 27 °C antes de desconectar | ✅ |
 | Polaridad del cable de batería con el multímetro (V⎓, rojo en el cable rojo) | Positivo, ~3.7–4.2 V | | ☐ |
 | Coincide con ⊕ / ⊖ marcados junto al conector BAT del módulo | Sí | | ☐ |
 | Batería conectada, sin USB: enciende | Sí | | ☐ |
 | Batería + USB: el módulo no se calienta tras 5 min | Tibio como mucho | | ☐ |
 
-Notas: ________________________________________________
+Notas (4-dic): por USB pasaron todas las pruebas (`prueba_botones` y `prueba_kidbox_completa`, ambas ahora muestran la temperatura del chip cada 5 s). Temperatura del chip antes de desconectar: **27 °C**, sin alertas. Las pruebas con batería (filas 2–5) no se hicieron: no se consiguió un adaptador para conectar la batería al módulo, así que la consola se alimenta por USB-C. Ver [CAMBIOS.md](../CAMBIOS.md), cambio 6.
 
 ---
 

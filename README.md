@@ -139,7 +139,7 @@ Botones con pull-up interno (apretado = LOW). Pantalla con `tft.setRotation(3)`.
 2. **Comprar y soldar:** BOM en [hardware/KIDBOX/BOM_compra.csv](hardware/KIDBOX/BOM_compra.csv). Orden de soldadura en [hardware/README.md](hardware/README.md#orden-de-soldadura) y armado por etapas en [hardware/bringup/](hardware/bringup/).
 3. **Cargar el firmware:** [firmware/README.md](firmware/README.md).
 4. **Imprimir la carcasa:** [cad/README.md](cad/README.md).
-5. **Batería:** LiPo 103450 de 3.7 V al conector BAT del RP2350-Plus. **Medir la polaridad con el multímetro antes de conectar.** Se carga por el USB-C del módulo.
+5. **Alimentación:** el prototipo funciona enchufado al USB-C del módulo (cargador o power bank). La batería LiPo 103450 prevista no se conectó porque no se consiguió un adaptador para el conector BAT del RP2350-Plus ([CAMBIOS.md](hardware/CAMBIOS.md), cambio 6). Si se agrega, **medir la polaridad con el multímetro antes de conectar**.
 
 ### Estructura del repositorio
 

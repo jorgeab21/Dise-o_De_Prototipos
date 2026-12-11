@@ -8,6 +8,7 @@
 //  2) Revisa PUENTES entre pistas de botones (ej. GP16 con GP17).
 //  3) Luego, cada vez que aprietas un botón: lo nombra por Serial y
 //     parpadea el LED del módulo. Al probar los 8 avisa "TODOS OK".
+//  4) Muestra la temperatura del chip al inicio y cada 5 s.
 // =====================================================================
 
 const int N = 8;
@@ -19,6 +20,23 @@ bool estado[N];     // true = apretado (estable)
 bool probado[N];
 unsigned long tCambio[N];
 int probados = 0;
+float tInicial = 0, tMax = 0;
+
+float temperatura() {
+  float s = 0;
+  for (int k = 0; k < 8; k++) s += analogReadTemp();
+  return s / 8.0;
+}
+
+void imprimirTemp() {
+  float t = temperatura();
+  if (t > tMax) tMax = t;
+  Serial.print("T = "); Serial.print(t, 1);
+  Serial.print(" C   (inicio "); Serial.print(tInicial, 1);
+  Serial.print(", max "); Serial.print(tMax, 1); Serial.print(")");
+  if (t - tInicial > 8 || t > 50) Serial.print("   <<< SUBE DEMASIADO: desconecta el USB");
+  Serial.println();
+}
 
 void parpadeo(int veces, int ms) {
   for (int k = 0; k < veces; k++) {
@@ -76,6 +94,8 @@ void setup() {
   while (!Serial && millis() - t0 < 5000) parpadeo(1, 100);  // espera el Monitor Serie (max 5 s)
 
   Serial.println("\n==== KIDBOX - PRUEBA DE BOTONES ====");
+  tInicial = tMax = temperatura();
+  Serial.print("Temperatura inicial: "); Serial.print(tInicial, 1); Serial.println(" C");
   int problemas = revisarPegados() + revisarPuentes();
 
   for (int i = 0; i < N; i++) {
@@ -125,5 +145,12 @@ void loop() {
     Serial.print("Faltan: ");
     for (int i = 0; i < N; i++) if (!probado[i]) { Serial.print(NOM[i]); Serial.print("  "); }
     Serial.println();
+  }
+
+  // Cada 5 s muestra la temperatura del chip
+  static unsigned long tTemp = 0;
+  if (ahora - tTemp >= 5000) {
+    tTemp = ahora;
+    imprimirTemp();
   }
 }
