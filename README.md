@@ -53,7 +53,7 @@ La exposición temprana se asocia con retrasos de comunicación y con más rabia
 ### 3. Desafíos técnicos resueltos en el desarrollo
 
 - El parlante disponible en el DEC (CEET120B085) era de 12 V, por lo que se optó por salida de audio mediante DAC I2S con limitación de amplitud por firmware para proteger la audición infantil.
-- La gestión de carga y regulación de batería LiPo se resolvió integrando la placa Waveshare RP2350-Plus, que incorpora cargador USB-C nativo.
+- La Waveshare RP2350-Plus trae cargador de batería LiPo por USB-C, pero en el prototipo la batería no se conectó porque no se consiguió el adaptador del conector ([CAMBIOS.md](hardware/CAMBIOS.md), cambio 6). La consola funciona por USB-C.
 - La cruceta y botonera se implementaron con 8 tact switches THT y capuchones impresos en 3D sobre una PCB propia de 2 capas fabricada en JLCPCB.
 
 El análisis preliminar está en [Ideación de Conceptos y factibilidad.pdf](Documentacion/Ideación%20de%20Conceptos%20y%20factibilidad.pdf).
@@ -106,7 +106,7 @@ El análisis preliminar está en [Ideación de Conceptos y factibilidad.pdf](Doc
 | Bring-up con mediciones y fotos | [hardware/bringup/](hardware/bringup/) | 🟡 Hardware completo validado (pantalla, audio, 8 botones); falta log de consumo y fotos macro |
 | Firmware, archivo de pines y cómo cargarlo | [Firmware_KIDBOX/](Firmware_KIDBOX/) · [firmware/](firmware/) | ✅ Firmware Dual-Core completo (3 juegos, limitador, monitor, suspensión y DOOM) |
 | CAD, STL, probeta y CMF | [cad/](cad/) | 🟡 Carcasa impresa y probada; agregar rotulado físico de botones (`A/B/SELECT/START`) |
-| Experiencia de uso (usuarios y cliente) | [experiencia/](experiencia/) | 🟡 Piloto documentado (2 niños de 6 y 8 años + 1 madre); ampliar a N=5 si exige rúbrica |
+| Experiencia de uso (usuarios y cliente) | [experiencia/](experiencia/) | 🟡 Piloto con 2 niños (6 y 8 años) y 1 madre; el profesor redujo la prueba de 5 a 2 personas. Faltan mediciones de ergonomía |
 | Presentación en PDF | [docs/KIDBOX_presentacion_final.pdf](docs/KIDBOX_presentacion_final.pdf) | ✅ |
 
 ### Pinout (igual al esquemático, ver [firmware/pines.h](firmware/pines.h))
@@ -138,11 +138,18 @@ Botones con pull-up interno (apretado = LOW). Pantalla con `tft.setRotation(3)`.
 | `SELECT + START` | Suspender |
 | `SELECT + ARRIBA` durante el arranque | Menú BIOS oculto |
 
+### Limitaciones conocidas
+
+- **Límite de sesión:** va de 1 a 10 min (el concepto pide 15–30), viene **apagado** al encender, se apaga solo después de cumplirse, **no se guarda** al desconectar y cualquiera puede cambiarlo desde el Monitor (`SELECT + B`), sin PIN. Para un producto real hay que protegerlo con una combinación o PIN de adulto, guardarlo en flash y dejarlo activo por defecto.
+- **Memorice Difícil** tiene 50 s y movimientos limitados, en tensión con "sin penalización punitiva". Fácil y Medio no tienen tiempo.
+- **Batería:** no conectada; la consola funciona solo por USB-C.
+- **Botones sin rótulos:** los niños tardaron 1–2 min en aprenderlos (hallazgo del piloto, cambio propuesto C1).
+
 ### Cómo reproducirlo
 
 1. **Fabricar la placa:** subir [hardware/fabricacion/KIDBOX_gerbers_v1.0.zip](hardware/fabricacion/KIDBOX_gerbers_v1.0.zip) a JLCPCB (2 capas, 1.6 mm). Ver [hardware/README.md](hardware/README.md#pedido-en-jlcpcb).
 2. **Comprar y soldar:** BOM en [hardware/KIDBOX/BOM_compra.csv](hardware/KIDBOX/BOM_compra.csv). Orden de soldadura en [hardware/README.md](hardware/README.md#orden-de-soldadura) y armado por etapas en [hardware/bringup/](hardware/bringup/).
-3. **Cargar el firmware:** el firmware de la consola es [`Firmware_KIDBOX/`](Firmware_KIDBOX/) (PlatformIO, TFT_eSPI). Instalar [PlatformIO](https://platformio.org/install), conectar el USB-C manteniendo **BOOT** apretado y, desde `Firmware_KIDBOX/`, correr `pio run -t upload`. Los sketches de [`firmware/pruebas/`](firmware/pruebas/) son solo para probar la placa por etapas (Arduino IDE), no son el juego. Ver [firmware/README.md](firmware/README.md).
+3. **Cargar el firmware:** el firmware de la consola es [`Firmware_KIDBOX/`](Firmware_KIDBOX/) (PlatformIO, TFT_eSPI). Instalar [PlatformIO](https://platformio.org/install), conectar el USB-C manteniendo **BOOT** apretado y, desde `Firmware_KIDBOX/`, correr `pio run -t upload`. Los sketches de [`firmware/pruebas/`](firmware/pruebas/) son solo para probar la placa por etapas (Arduino IDE), no son el juego. La primera compilación descarga el toolchain (varios cientos de MB). Si no aparece el puerto, desconectar, mantener **BOOT** al conectar y copiar `Firmware_KIDBOX/.pio/build/pico/firmware.uf2` a la unidad `RP2350`. Ver [firmware/README.md](firmware/README.md).
 4. **Imprimir la carcasa:** qué pieza es cada STL en [cad/README.md](cad/README.md#piezas-stl).
 5. **Alimentación:** el prototipo funciona enchufado al USB-C del módulo (cargador o power bank). La batería LiPo 103450 prevista no se conectó porque no se consiguió un adaptador para el conector BAT del RP2350-Plus ([CAMBIOS.md](hardware/CAMBIOS.md), cambio 6). Si se agrega, **medir la polaridad con el multímetro antes de conectar**.
 

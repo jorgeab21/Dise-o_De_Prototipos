@@ -56,5 +56,5 @@ El juego está en [`../Firmware_KIDBOX/`](../Firmware_KIDBOX/): 3 juegos (Notas 
 
 Notas para el juego:
 - Al iniciar, llamar a `tft.begin()` y `tft.setRotation(3)`. Si ningún programa controla la pantalla, sus pines quedan flotando y se pone blanca.
-- Limitar el volumen por software: amplitud máxima de 16000 en `write16`.
+- Volumen: el juego limita la amplitud a 3 % (≈ 983 de 32767, **−30 dBFS**, `SAFE_VOL_CAP` en `Firmware_KIDBOX/src/main.cpp`), con 6/10 (−35 dBFS) por defecto. Es el requisito de seguridad auditiva R8 de [DECISIONES.md](../DECISIONES.md). Los sketches de prueba no siguen este tope: usarlos con los audífonos fuera de los oídos.
 - Usar audífonos estéreo **TRS** (2 rayas). Los TRRS mezclan los canales.

@@ -28,7 +28,7 @@ Los STL de [`Carcasa/`](Carcasa/) tienen nombres de exportación; esta es la pie
 | `SD_AM_105_61.stl` | Balancín A/B | 24,2 × 24,2 × 14,7 (en diagonal) | 1 |
 | `SD_AM_105_72.stl` | Capuchón SELECT/START | 10 × 10 × 8,8 | 2 |
 
-La cruceta y el balancín de estos STL son la versión 1. Las versiones con la holgura corregida de la probeta están en `stl/botones_v2/`.
+> **Ojo:** la cruceta (`_51`) y el balancín (`_61`) de estos STL son la versión 1, con holguras de 1,9 y 2,6 mm que quedaron sueltas (ver *Probeta y holguras*). La versión 2, con 0,8 y 0,6 mm, todavía no está en el repositorio.
 
 ## Línea de partición
 

@@ -1,6 +1,6 @@
 # Experiencia de uso KIDBOX
 
-**Personas:** 2 niños del perfil, fuera del grupo. El profesor redujo la prueba de 5 a 2 personas por tiempo.
+**Personas:** 2 niños del perfil, fuera del grupo (P1 y P2), y la madre de P1 como cliente (A1). El profesor redujo la prueba de 5 a 2 personas por tiempo.
 *(Adjuntar el respaldo: correo o anuncio del profesor.)*
 
 **Protocolo:** tres tareas en silencio (sacarlo de la mochila, encenderlo y jugar un minuto). Se observa sin explicar; si hay que explicar, eso ya es un hallazgo. Se anotan tiempo y errores por tarea y se toma una foto de cada agarre.
@@ -9,8 +9,9 @@
 
 | ID | Edad | Mano (largo de la palma, mm) | Juega videojuegos (sí/no, cuánto) | Fecha | Consentimiento del adulto |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| P1 | | | | | ☐ |
-| P2 | | | | | ☐ |
+| P1 | 6 años | *(no se midió)* | *(no se registró)* | Dic 2026 | ☐ *(respaldo por adjuntar)* |
+| P2 | 8 años | *(no se midió)* | *(no se registró)* | Dic 2026 | ☐ *(respaldo por adjuntar)* |
+| A1 | Madre de P1 (cliente) | — | — | Dic 2026 | ☐ |
 
 Sin nombres ni fotos de caras: solo manos y el objeto.
 
@@ -18,18 +19,20 @@ Sin nombres ni fotos de caras: solo manos y el objeto.
 
 | Tarea | P1 tiempo (s) | P1 errores | P2 tiempo (s) | P2 errores | Observación |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| 1. Sacarlo de la mochila | | | | | |
-| 2. Encenderlo | | | | | |
-| 3. Jugar un minuto | | | | | |
+| 1. Sacarlo de la mochila | — | — | — | — | No se hizo esta tarea |
+| 2. Encenderlo | ~5–8 | 0 | ~5–8 | 0 | Lo encendieron solos (R3 en [DECISIONES.md](../DECISIONES.md)) |
+| 3. Jugar un minuto | 60–120 para aprender los botones | 0 | 60–120 para aprender los botones | 0 | Entraron a los juegos sin ayuda; la única fricción fue identificar A/B/SELECT/START sin rótulos |
+
+Los tiempos son aproximados: no se cronometraron con reloj.
 
 ## 3. Medidas de ergonomía
 
 | Medida | P1 | P2 | Referencia |
 | :-- | :-- | :-- | :-- |
-| Alcance del pulgar al botón más lejano (mm) | | | 39 mm en mano chica |
-| ¿La mano tapa la pantalla? | | | |
-| Roces o incomodidad (dónde) | | | |
-| Peso del prototipo con batería (g) | | | Requisito ≤ 250 g |
+| Alcance del pulgar al botón más lejano (mm) | *(por medir)* | *(por medir)* | 39 mm en mano chica |
+| ¿La mano tapa la pantalla? | No | No | |
+| Roces o incomodidad (dónde) | Ninguno | Ninguno | |
+| Peso del prototipo (g) | *(por medir, sin batería)* | | Requisito ≤ 250 g |
 
 Fotos de agarre del participante 1: [P1_agarre1.jpg](fotos_agarre/P1_agarre1.jpg) y [P1_agarre2.jpg](fotos_agarre/P1_agarre2.jpg). Del participante 2 no hay fotos, por privacidad parental.
 
@@ -37,9 +40,11 @@ Fotos de agarre del participante 1: [P1_agarre1.jpg](fotos_agarre/P1_agarre1.jpg
 
 | # | Nivel | Hallazgo | Quién | Evidencia (foto/tiempo) |
 | :-- | :-- | :-- | :-- | :-- |
-| H1 | Visceral | | | |
-| H2 | Conductual | | | |
-| H3 | | | | |
+| H1 | Visceral | Les pareció bonita («La encontré bonita») y conectaron con los sonidos | P1, P2 | Observación; [P1_agarre1.jpg](fotos_agarre/P1_agarre1.jpg) |
+| H2 | Conductual | Tardaron 1–2 min en aprender los botones porque no tienen rótulos; después los usaron con fluidez | P1, P2 | Tiempo observado (60–120 s) |
+| H3 | Reflexivo | Los niños pidieron seguir jugando. La madre valoró que no tenga internet, el control del contenido y el límite de tiempo, y dijo que la compraría | P1, P2, A1 | Entrevista a A1 |
+| H4 | Conductual | P2 encontró los niveles fáciles y poco desafiantes | P2 | Observación |
+| H5 | Visceral | A P2 no le gustó usar audífonos | P2 | Entrevista |
 
 ## 5. Cambios aplicados (al menos 3)
 
