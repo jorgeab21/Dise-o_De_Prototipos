@@ -2,6 +2,8 @@
 #include <TFT_eSPI.h>
 #include <I2S.h>
 #include <math.h>
+#include "doom/doom_audio.h"
+#include "doom/doom_engine.h"
 
 // ============================================================================
 // 1. PINES DE HARDWARE (Validados en PCB definitiva)
@@ -39,6 +41,7 @@ volatile ToneCmd audioQueue[AUDIO_QUEUE_SIZE];
 volatile uint8_t aqHead = 0;
 volatile uint8_t aqTail = 0;
 volatile int volumenGlobal = 6; // Default 6/10 = -35 dBFS (~1.8% amplitud)
+volatile bool doomAudioMode = false;
 int savedVolumeBeforeSleep = 6;
 
 void playToneAsync(uint16_t freq, uint16_t durationMs) {
@@ -71,9 +74,15 @@ void setup1() {
   i2s.setDATA(I2S_DOUT);
   i2s.setBitsPerSample(16);
   i2s.begin(SAMPLE_RATE);
+  doomAudioInit();
 }
 
 void loop1() {
+  if (doomAudioMode) {
+    doomAudioRenderBlock(i2s, volumenGlobal, MAX_SAFE_AMP);
+    return;
+  }
+
   if (aqTail == aqHead) {
     delay(2);
     return;
@@ -206,6 +215,7 @@ enum AppState {
   STATE_GAME_SIMON,
   STATE_GAME_MEMORICE,
   STATE_GAME_WORM,
+  STATE_DOOM,
   STATE_SLEEP
 };
 
@@ -241,7 +251,12 @@ int pauseIndex = 0;       // 0..4
 int settingsIndex = 0;    // 0..2
 int levelSelectCursor = 0;
 
-// Telemetría y acceso oculto (BIOS / Atajo SELECT + ARRIBA) para Monitor de Sistema
+// Secuencia oculta en Pantalla de Titulo para desbloquear DOOM:
+// ABAJO, ABAJO, IZQUIERDA, DERECHA, B, A
+const ButtonId DOOM_SECRET_CODE[6] = {B_DOWN, B_DOWN, B_LEFT, B_RIGHT, B_B, B_A};
+int doomCodeStep = 0;
+
+// Telemetría y navegación del Monitor de Sistema (Atajo SELECT + B)
 unsigned long lastDevUpdateMs = 0;
 unsigned long devLoopCounter = 0;
 unsigned long devFpsSampleMs = 0;
@@ -252,7 +267,16 @@ bool prevBootBiosTriggered = false;
 unsigned long menuDevHoldStartMs = 0;
 unsigned long devBHoldStartMs = 0;
 int lastDevHoldStep = -1;
+int devMenuIndex = 0;          // 0 = Limite de Uso, 1 = Probar Botones GPIO
+bool devBtnTestActive = false; // true al presionar A sobre Probar Botones
+bool devWaitBRelease = false;  // evita doble salida al soltar B tras salir del test
 
+// Limitador parental de tiempo de sesión (Configurable ON/OFF y 1..10 min en Monitor)
+bool sessionLimitEnabled = false;
+int sessionLimitMinutes = 1; // 1..10 min
+unsigned long sessionLimitStartMs = 0;
+
+unsigned long lastLoopMs = 0;
 unsigned long bootStartMs = 0;
 unsigned long lastSleepToggleMs = 0;
 bool bootJingleSent = false;
@@ -264,22 +288,33 @@ void applyBrightness() {
   analogWrite(TFT_BL_PIN, pwm);
 }
 
+void drawCentered(const char* txt, int x, int y, uint16_t color, uint8_t size);
+void drawLeft(const char* txt, int x, int y, uint16_t color, uint8_t size);
+void drawRight(const char* txt, int x, int y, uint16_t color, uint8_t size);
+
 void openDevMonitor(unsigned long now) {
   overlay = OV_DEV_MONITOR;
   lastDevUpdateMs = now;
   lastDevBtnMask = 0;
   devBHoldStartMs = 0;
   lastDevHoldStep = -1;
+  devMenuIndex = 0;
+  devBtnTestActive = false;
+  devWaitBRelease = false;
   btnLastState[B_SELECT] = digitalRead(BTN_SELECT);
-  btnLastState[B_UP] = digitalRead(BTN_UP);
+  btnLastState[B_B] = digitalRead(BTN_B);
   btnLastDebounce[B_SELECT] = now;
-  btnLastDebounce[B_UP] = now;
+  btnLastDebounce[B_B] = now;
   playToneAsync(1046, 55);
   playToneAsync(1318, 85);
   fullRedraw = true;
 }
 
 void enterSleepMode() {
+  if (state == STATE_DOOM) {
+    doomAudioMode = false;
+    doomExit();
+  }
   savedVolumeBeforeSleep = volumenGlobal;
   volumenGlobal = 0;
   aqTail = aqHead;
@@ -295,6 +330,58 @@ void enterSleepMode() {
   state = STATE_SLEEP;
 }
 
+void triggerSessionLimitReached() {
+  if (state == STATE_DOOM) {
+    doomAudioMode = false;
+    doomExit();
+  }
+  overlay = OV_NONE;
+  devBtnTestActive = false;
+  sessionLimitEnabled = false;
+  sessionLimitStartMs = 0;
+
+  aqTail = aqHead;
+  playToneAsync(784, 110); playToneAsync(0, 25);
+  playToneAsync(659, 110); playToneAsync(0, 25);
+  playToneAsync(523, 120); playToneAsync(0, 30);
+  playToneAsync(392, 260);
+
+  tft.forceLandscape320x240();
+  tft.fillScreen(C_NAVY);
+  tft.drawRoundRect(12, 12, 296, 216, 10, C_YELLOW);
+  tft.drawRoundRect(14, 14, 292, 212, 9, C_CYAN);
+
+  const char* letters[6] = {"K", "I", "D", "B", "O", "X"};
+  uint16_t cols[6] = {C_RED, C_YELLOW, C_GREEN, C_CYAN, C_ORANGE, C_PURPLE};
+  for (int i = 0; i < 6; i++) {
+    int bx = 85 + i * 30;
+    tft.fillRoundRect(bx - 11, 30, 22, 28, 4, C_CARD);
+    drawCentered(letters[i], bx, 44, cols[i], 2);
+  }
+
+  tft.fillRoundRect(26, 74, 268, 86, 8, C_CARD);
+  tft.drawRoundRect(26, 74, 268, 86, 8, C_RED);
+  drawCentered(langEN ? "TIME LIMIT REACHED" : "LIMITE DE TIEMPO ALCANZADO", 160, 96, C_YELLOW, 1);
+
+  char subBuf[48];
+  snprintf(subBuf, sizeof(subBuf),
+           langEN ? "Session completed (%d min)" : "Tiempo de sesion cumplido (%d min)",
+           sessionLimitMinutes);
+  drawCentered(subBuf, 160, 118, C_WHITE, 1);
+  drawCentered(langEN ? "Rest your eyes - Entering Sleep..." : "Descansa tus ojos - Suspendiendo...", 160, 140, C_CYAN, 1);
+
+  tft.fillRoundRect(50, 178, 220, 10, 5, C_CARD);
+  const int steps = 35;
+  for (int s = 0; s <= steps; s++) {
+    int w = (216 * s) / steps;
+    if (w > 0) tft.fillRoundRect(52, 180, w, 6, 3, C_ORANGE);
+    delay(100);
+  }
+
+  lastSleepToggleMs = millis();
+  enterSleepMode();
+}
+
 void wakeFromSleepMode() {
   tft.writecommand(0x11); // ILI9341 Sleep Out
   delay(120);
@@ -308,10 +395,12 @@ void wakeFromSleepMode() {
   }
 
   bootStartMs = millis();
+  lastLoopMs = bootStartMs;
   bootJingleSent = false;
   bootBiosTriggered = false;
   prevBootBiosTriggered = false;
   lastBootStep = -1;
+  doomCodeStep = 0;
   state = STATE_BOOT;
   fullRedraw = true;
 }
@@ -458,7 +547,6 @@ struct WormLevelDef {
 };
 
 const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
-  // 1. Primer Bocado
   {
     "Primer Bocado", "First Bite", -1,
     3, {{3,6},{2,6},{1,6}},
@@ -467,7 +555,6 @@ const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
     18, {{1,7},{2,7},{3,7},{4,7},{5,7},{6,7},{7,7},{8,7},{9,7},{10,7},{11,7},{12,7},{13,7},{14,7},
          {11,6},{12,6},{13,6},{14,6}}
   },
-  // 2. El Puente
   {
     "El Puente", "The Bridge", -1,
     3, {{3,6},{2,6},{1,6}},
@@ -475,7 +562,6 @@ const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
     {13,6},
     12, {{1,7},{2,7},{3,7},{4,7},{5,7},{8,7},{9,7},{10,7},{11,7},{12,7},{13,7},{14,7}}
   },
-  // 3. Orden Critico
   {
     "Orden Critico", "Critical Order", -1,
     3, {{3,4},{2,4},{1,4}},
@@ -485,7 +571,6 @@ const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
          {3,8},{4,8},{5,8},{6,8},{7,8},{8,8},{9,8},{10,8},{11,8},{12,8},{13,8},{14,8},
          {12,4},{13,4},{14,4},{12,5},{13,5},{14,5},{12,6},{13,6},{14,6},{12,7},{13,7},{14,7}}
   },
-  // 4. Escalera Rota
   {
     "Escalera Rota", "Broken Stairs", -1,
     3, {{3,7},{2,7},{1,7}},
@@ -493,7 +578,6 @@ const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
     {15,4},
     12, {{1,8},{2,8},{3,8},{5,7},{6,7},{7,7},{9,6},{10,6},{11,6},{13,5},{14,5},{15,5}}
   },
-  // 5. El Pozo
   {
     "El Pozo", "The Well", -1,
     3, {{3,2},{2,2},{1,2}},
@@ -504,7 +588,6 @@ const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
          {10,5},{11,5},{12,5},{13,5},{14,5},{10,6},{11,6},{12,6},{13,6},{14,6},{10,7},{11,7},{12,7},{13,7},{14,7},
          {12,8},{13,8},{14,8},{15,5},{15,6}}
   },
-  // 6. Doble Foso
   {
     "Doble Foso", "Twin Pits", 30,
     3, {{2,4},{1,4},{0,4}},
@@ -516,7 +599,6 @@ const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
          {9,8},{10,8},{11,8},{12,8},
          {13,3},{14,3},{15,3},{13,4},{14,4},{15,4},{13,5},{14,5},{15,5},{13,6},{14,6},{15,6},{13,7},{14,7},{15,7}}
   },
-  // 7. Islas Aereas
   {
     "Islas Aereas", "Sky Islands", 24,
     3, {{2,4},{1,4},{0,4}},
@@ -524,7 +606,6 @@ const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
     {15,4},
     9, {{0,5},{1,5},{2,5},{3,5},{6,5},{10,5},{13,5},{14,5},{15,5}}
   },
-  // 8. El Tunel
   {
     "El Tunel", "The Tunnel", 32,
     3, {{2,7},{1,7},{0,7}},
@@ -534,19 +615,17 @@ const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
          {4,6},{5,6},{6,6},{7,6},{8,6},{9,6},{10,6},{11,6},
          {0,5},{1,5},{2,5}}
   },
-  // 9. Apoyo Vital
   {
     "Apoyo Vital", "Vital Support", 28,
     3, {{2,5},{1,5},{0,5}},
     2, {{5,6},{10,5},{0,0}},
     {15,3},
-    21, {{0,6},{1,6},{2,6},{3,6},
+    22, {{0,6},{1,6},{2,6},{3,6},{5,7},
          {7,6},{8,6},{9,6},{10,6},{11,6},{12,6},{13,6},{14,6},{15,6},
          {12,4},{13,4},{14,4},{15,4},{12,5},{13,5},{14,5},{15,5}}
   },
-  // 10. Zig-Zag
   {
-    "Zig-Zag", "Zig-Zag", 34,
+    "Zig-Zag", "Zig-Zag", 48,
     3, {{2,8},{1,8},{0,8}},
     3, {{13,8},{2,5},{9,2}},
     {14,2},
@@ -554,11 +633,10 @@ const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
          {0,6},{1,6},{2,6},{3,6},{4,6},{5,6},{6,6},{7,6},{8,6},{9,6},{10,6},
          {4,3},{5,3},{6,3},{7,3},{8,3},{9,3},{10,3},{11,3},{12,3},{13,3},{14,3},{15,3}}
   },
-  // 11. Salto de Fe
   {
     "Salto de Fe", "Leap of Faith", 28,
     3, {{2,1},{1,1},{0,1}},
-    3, {{6,4},{14,7},{11,6}},
+    3, {{6,4},{10,7},{12,6}},
     {15,2},
     30, {{0,2},{1,2},{2,2},
          {5,5},{6,5},
@@ -566,7 +644,6 @@ const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
          {13,3},{14,3},{15,3},{13,4},{14,4},{15,4},{13,5},{14,5},{15,5},{13,6},{14,6},{15,6},{13,7},{14,7},{15,7},
          {7,8},{8,8},{12,7}}
   },
-  // 12. Dos Pozos
   {
     "Dos Pozos", "Two Wells", 32,
     3, {{2,7},{1,7},{0,7}},
@@ -577,30 +654,28 @@ const WormLevelDef WORM_LEVELS[WORM_LEVEL_COUNT] = {
          {5,5},{5,6},{5,7},{6,7},{7,7},{8,7},{9,5},{9,6},{9,7},
          {11,4},{11,5},{11,6},{11,7},{12,7},{13,7},{14,4}}
   },
-  // 13. Puente Aereo
   {
-    "Puente Aereo", "Air Bridge", 34,
+    "Puente Aereo", "Air Bridge", 36,
     3, {{2,4},{1,4},{0,4}},
     3, {{5,5},{8,5},{14,4}},
     {15,0},
-    12, {{0,5},{1,5},{2,5},
+    18, {{0,5},{1,5},{2,5},
+         {5,7},{6,7},{7,7},{8,7},{9,7},{10,7},
          {11,5},{12,5},{13,5},{14,5},{15,5},
          {15,1},{15,2},{15,3},{15,4}}
   },
-  // 14. Columnas
   {
-    "Columnas", "Pillars", 36,
+    "Columnas", "Pillars", 42,
     3, {{2,8},{1,8},{0,8}},
-    3, {{1,5},{10,8},{13,4}},
+    3, {{1,6},{10,8},{13,4}},
     {15,2},
     35, {{0,9},{1,9},{2,9},{3,9},{4,9},{5,9},{6,9},{7,9},{8,9},{9,9},{10,9},{11,9},{12,9},{13,9},{14,9},{15,9},
-         {1,6},
+         {1,7},
          {4,6},{4,7},{4,8},
          {8,2},{8,3},{8,4},{8,5},
          {12,5},{12,6},{12,7},{12,8},{13,5},
          {15,3},{15,4},{15,5},{15,6},{15,7},{15,8}}
   },
-  // 15. La Torre Final
   {
     "La Torre Final", "Final Tower", 34,
     3, {{2,7},{1,7},{0,7}},
@@ -742,7 +817,7 @@ void drawBootSubtitle(bool biosMode) {
   if (biosMode) {
     drawCentered("[ BIOS / DEV MODE ]", 160, 174, C_YELLOW, 1);
   } else {
-    drawCentered("v3.1  |  DUAL-CORE COGNITIVE OS", 160, 174, C_GRAY, 1);
+    drawCentered("v3.4  |  DUAL-CORE COGNITIVE OS", 160, 174, C_GRAY, 1);
   }
 }
 
@@ -1468,36 +1543,35 @@ void drawSettingsOverlay() {
   drawSettingsBody();
 }
 
-// --- Monitor de Hardware y Telemetría en Tiempo Real (Sin parpadeo) ---
+// --- Monitor de Hardware, Limitador Parental y Prueba Navegable de Botones ---
 void drawDevMonitorDynamic() {
   char buf[48];
   unsigned long now = millis();
 
-  // LED de latido vivo en esquina superior derecha
   bool pulse = ((now / 400) % 2) == 0;
-  tft.fillCircle(292, 28, 4, pulse ? C_GREEN : C_DGREEN);
+  tft.fillCircle(292, 25, 4, pulse ? C_GREEN : C_DGREEN);
 
-  // 1. Bloque Izquierdo Superior: MCU & Temperatura
+  // 1. MCU & TERMICA (y=36..90)
   float tempC = analogReadTemp();
   if (isnan(tempC)) tempC = 0.0f;
   uint16_t tCol = (tempC < 55.0f) ? C_GREEN : ((tempC < 70.0f) ? C_YELLOW : C_RED);
   const char* tTag = (tempC < 55.0f) ? "OK" : ((tempC < 70.0f) ? (langEN ? "WARM" : "TIBIO") : (langEN ? "HOT" : "ALTO"));
 
-  tft.fillRect(26, 59, 126, 46, C_CARD);
+  tft.fillRect(25, 50, 128, 37, C_CARD);
   snprintf(buf, sizeof(buf), "%.1f C", tempC);
-  drawLeft(buf, 28, 61, tCol, 2);
-  drawRight(tTag, 148, 65, tCol, 1);
+  drawLeft(buf, 28, 51, tCol, 1);
+  drawRight(tTag, 150, 51, tCol, 1);
 
   int tBarW = constrain((int)map((long)(tempC * 10), 150, 800, 6, 120), 6, 120);
-  tft.fillRoundRect(28, 81, 120, 6, 2, tft.color565(20, 28, 46));
-  tft.fillRoundRect(28, 81, tBarW, 6, 2, tCol);
+  tft.fillRoundRect(28, 63, 120, 6, 2, tft.color565(20, 28, 46));
+  tft.fillRoundRect(28, 63, tBarW, 6, 2, tCol);
 
   uint32_t mhz = (uint32_t)(F_CPU / 1000000UL);
   unsigned long upSec = now / 1000UL;
-  snprintf(buf, sizeof(buf), "%luMHz  %02lu:%02lu:%02lu", mhz, upSec / 3600UL, (upSec / 60UL) % 60UL, upSec % 60UL);
-  drawLeft(buf, 28, 93, C_GRAY, 1);
+  snprintf(buf, sizeof(buf), "%luMHz %02lu:%02lu:%02lu", mhz, upSec / 3600UL, (upSec / 60UL) % 60UL, upSec % 60UL);
+  drawLeft(buf, 28, 75, C_GRAY, 1);
 
-  // 2. Bloque Derecho Superior: Memoria RAM & Pantalla
+  // 2. MEMORIA & TFT (y=36..90)
   uint32_t freeB  = rp2040.getFreeHeap();
   uint32_t totalB = rp2040.getTotalHeap();
   uint32_t usedB  = (totalB > freeB) ? (totalB - freeB) : 0;
@@ -1505,35 +1579,32 @@ void drawDevMonitorDynamic() {
   int totalKB = max(1, (int)(totalB / 1024UL));
   int freePct = (int)((freeB * 100UL) / max((uint32_t)1, totalB));
 
-  tft.fillRect(168, 59, 126, 46, C_CARD);
-  snprintf(buf, sizeof(buf), "RAM:%d/%dKB (%d%%)", usedKB, totalKB, 100 - freePct);
-  drawLeft(buf, 170, 61, C_WHITE, 1);
+  tft.fillRect(167, 50, 128, 37, C_CARD);
+  snprintf(buf, sizeof(buf), "RAM:%d/%dKB(%d%%)", usedKB, totalKB, 100 - freePct);
+  drawLeft(buf, 170, 51, C_WHITE, 1);
 
   int rBarW = constrain((120 * (100 - freePct)) / 100, 4, 120);
-  tft.fillRoundRect(170, 73, 120, 6, 2, tft.color565(20, 28, 46));
-  tft.fillRoundRect(170, 73, rBarW, 6, 2, (freePct > 30) ? C_CYAN : C_ORANGE);
+  tft.fillRoundRect(170, 63, 120, 6, 2, tft.color565(20, 28, 46));
+  tft.fillRoundRect(170, 63, rBarW, 6, 2, (freePct > 30) ? C_CYAN : C_ORANGE);
 
-  snprintf(buf, sizeof(buf), "%s:%d%%  FPS:%d", langEN ? "BL" : "Luz", brightness, devMeasuredHz);
-  drawLeft(buf, 170, 84, C_YELLOW, 1);
+  snprintf(buf, sizeof(buf), "%s:%d%% FPS:%d", langEN ? "BL" : "Luz", brightness, devMeasuredHz);
+  drawLeft(buf, 170, 75, C_YELLOW, 1);
 
-  snprintf(buf, sizeof(buf), "%s: %d KB", langEN ? "Free" : "Libre", (int)(freeB / 1024UL));
-  drawLeft(buf, 170, 95, C_GREEN, 1);
-
-  // 3. Bloque Central: Núcleos & Audio I2S
+  // 3. NUCLEOS & I2S AUDIO (y=94..128)
   uint8_t h = aqHead;
   uint8_t t = aqTail;
   uint8_t qUsed = (h >= t) ? (h - t) : (AUDIO_QUEUE_SIZE - t + h);
   bool audioBusy = (qUsed > 0);
 
-  tft.fillRect(26, 131, 268, 25, C_CARD);
-  drawLeft("C0: UI/SPI OK", 28, 133, C_GREEN, 1);
-  drawLeft("C1 I2S:", 154, 133, C_WHITE, 1);
+  tft.fillRect(25, 107, 270, 19, C_CARD);
+  drawLeft("C0: UI/SPI OK", 28, 107, C_GREEN, 1);
+  drawLeft("C1 I2S:", 154, 107, C_WHITE, 1);
   if (volumenGlobal == 0) {
-    drawLeft("MUTE", 200, 133, C_RED, 1);
+    drawLeft("MUTE", 200, 107, C_RED, 1);
   } else if (audioBusy) {
-    drawLeft(langEN ? "PLAYING" : "SONANDO", 200, 133, C_YELLOW, 1);
+    drawLeft(langEN ? "PLAYING" : "SONANDO", 200, 107, C_YELLOW, 1);
   } else {
-    drawLeft(langEN ? "READY" : "LISTO", 200, 133, C_CYAN, 1);
+    drawLeft(langEN ? "READY" : "LISTO", 200, 107, C_CYAN, 1);
   }
 
   if (volumenGlobal == 0) {
@@ -1542,52 +1613,96 @@ void drawDevMonitorDynamic() {
     int dbfs = (int)roundf(20.0f * log10f((SAFE_VOL_CAP * volumenGlobal) / 10.0f));
     snprintf(buf, sizeof(buf), "Vol: %d/10 (%ddBFS)   %s: %d/%d", volumenGlobal, dbfs, langEN ? "Queue" : "Cola", qUsed, AUDIO_QUEUE_SIZE);
   }
-  drawLeft(buf, 28, 146, C_GRAY, 1);
+  drawLeft(buf, 28, 117, C_GRAY, 1);
 
-  // 4. Bloque Inferior: Test de Botones Físicos en Vivo (GPIO)
-  const char* btnNames[8] = {"UP", "DN", "LT", "RT", "A", "B", "SL", "ST"};
-  for (int i = 0; i < 8; i++) {
-    bool pressed = (digitalRead(BTN_PINS[i]) == LOW);
-    int bx = 28 + i * 33;
-    int by = 183;
-    tft.fillRoundRect(bx, by, 30, 17, 3, pressed ? C_YELLOW : tft.color565(20, 28, 46));
-    tft.drawRoundRect(bx, by, 30, 17, 3, pressed ? C_WHITE : C_GRAY);
-    drawCentered(btnNames[i], bx + 15, by + 9, pressed ? C_BLACK : C_WHITE, 1);
+  // 4. OPCION 0: LIMITADOR PARENTAL DE TIEMPO (y=132..168)
+  bool limitFocused = (!devBtnTestActive && devMenuIndex == 0);
+  uint16_t limitBorder = limitFocused ? C_YELLOW : (sessionLimitEnabled ? C_GREEN : C_BLUE);
+  tft.drawRoundRect(22, 132, 276, 36, 5, limitBorder);
+  tft.fillRect(25, 135, 270, 30, C_CARD);
+
+  snprintf(buf, sizeof(buf), "%s%s", limitFocused ? "> " : "  ", langEN ? "TIME LIMIT:" : "LIMITE USO:");
+  drawLeft(buf, 28, 137, limitFocused ? C_YELLOW : C_CYAN, 1);
+
+  tft.fillRoundRect(114, 135, 34, 12, 3, sessionLimitEnabled ? C_DGREEN : C_DRED);
+  drawCentered(sessionLimitEnabled ? "ON" : "OFF", 131, 141, sessionLimitEnabled ? C_LIME : C_WHITE, 1);
+
+  snprintf(buf, sizeof(buf), "< %d min >", sessionLimitMinutes);
+  drawRight(buf, 290, 137, limitFocused ? C_YELLOW : C_WHITE, 1);
+
+  if (sessionLimitEnabled) {
+    unsigned long totalMs = (unsigned long)sessionLimitMinutes * 60000UL;
+    unsigned long elapsedMs = now - sessionLimitStartMs;
+    unsigned long remSec = (elapsedMs < totalMs) ? ((totalMs - elapsedMs) / 1000UL) : 0UL;
+    snprintf(buf, sizeof(buf),
+             langEN ? "Left: %02lu:%02lu  |  [A] Turn OFF" : "Resta: %02lu:%02lu | [A] Apagar",
+             remSec / 60UL, remSec % 60UL);
+    drawLeft(buf, 28, 152, C_GREEN, 1);
+  } else if (limitFocused) {
+    drawLeft(langEN ? "<-/->: 1-10m | [A]: Start Timer" : "<-/->: 1-10m | [A]: Activar", 28, 152, C_WHITE, 1);
+  } else {
+    drawLeft(langEN ? "Status: OFF" : "Estado: Apagado (OFF)", 28, 152, C_GRAY, 1);
   }
 
-  // 5. Barra inferior: Progreso para salir manteniendo B (1.2s)
-  tft.fillRect(24, 208, 272, 14, C_NAVY);
+  // 5. OPCION 1: PROBAR BOTONES EN VIVO GPIO (y=172..206)
+  bool gpioFocused = (!devBtnTestActive && devMenuIndex == 1);
+  uint16_t gpioBorder = devBtnTestActive ? C_GREEN : (gpioFocused ? C_YELLOW : C_BLUE);
+  tft.drawRoundRect(22, 172, 276, 34, 5, gpioBorder);
+  tft.fillRect(25, 174, 270, 30, C_CARD);
+
+  if (devBtnTestActive) {
+    drawLeft(langEN ? "LIVE GPIO TEST [ACTIVE]" : "BOTONES EN VIVO [ACTIVO]", 28, 175, C_LIME, 1);
+  } else if (gpioFocused) {
+    drawLeft(langEN ? "> TEST BUTTONS [Press A]" : "> PROBAR BOTONES [Pulsa A]", 28, 175, C_YELLOW, 1);
+  } else {
+    drawLeft(langEN ? "  TEST BUTTONS (GPIO)" : "  PROBAR BOTONES (GPIO)", 28, 175, C_CYAN, 1);
+  }
+
+  const char* btnNames[8] = {"UP", "DN", "LT", "RT", "A", "B", "SL", "ST"};
+  for (int i = 0; i < 8; i++) {
+    bool pressed = devBtnTestActive && (digitalRead(BTN_PINS[i]) == LOW);
+    int bx = 28 + i * 33;
+    int by = 186;
+    tft.fillRoundRect(bx, by, 30, 16, 3, pressed ? C_YELLOW : tft.color565(20, 28, 46));
+    tft.drawRoundRect(bx, by, 30, 16, 3, pressed ? C_WHITE : (devBtnTestActive ? C_CYAN : C_GRAY));
+    drawCentered(btnNames[i], bx + 15, by + 8, pressed ? C_BLACK : (devBtnTestActive ? C_WHITE : C_GRAY), 1);
+  }
+
+  // 6. BARRA INFERIOR SALIDA (y=209..222)
+  tft.fillRect(24, 209, 272, 13, C_NAVY);
   if (devBHoldStartMs > 0) {
-    drawLeft(langEN ? "Hold [B] to exit:" : "Manteniendo [B]:", 28, 211, C_YELLOW, 1);
+    drawLeft(devBtnTestActive ? (langEN ? "Exit test [B]:" : "Salir test [B]:")
+                              : (langEN ? "Hold [B] to exit:" : "Manteniendo [B]:"),
+             28, 211, C_YELLOW, 1);
     tft.fillRoundRect(142, 211, 148, 8, 3, tft.color565(20, 28, 46));
     int fillW = constrain((int)(((now - devBHoldStartMs) * 148) / 1200), 4, 148);
     tft.fillRoundRect(142, 211, fillW, 8, 3, C_YELLOW);
+  } else if (devBtnTestActive) {
+    drawCentered(langEN ? "Press any key | Hold [B] 1.2s exit test" : "Prueba teclas | Manten [B] 1.2s salir", 160, 215, C_LIME, 1);
   } else {
-    drawCentered(langEN ? "Hold [B] 1.2s to Exit  |  Live" : "Manten [B] 1.2s p/ salir | En vivo", 160, 215, C_GRAY, 1);
+    drawCentered(langEN ? "^/v: Select | A: Action | [B] 1.2s Exit" : "^/v: Elegir | A: Accion | [B] 1.2s Salir", 160, 215, C_GRAY, 1);
   }
 }
 
 void drawDevMonitorOverlay() {
   tft.fillRoundRect(14, 14, 292, 212, 8, C_NAVY);
   tft.drawRoundRect(14, 14, 292, 212, 8, C_CYAN);
-  drawCentered(langEN ? "SYSTEM MONITOR" : "MONITOR DE SISTEMA", 154, 28, C_YELLOW, 2);
+  drawCentered(langEN ? "SYSTEM MONITOR" : "MONITOR DE SISTEMA", 154, 25, C_YELLOW, 1);
 
-  // Marcos estáticos de las 4 tarjetas
-  tft.fillRoundRect(22, 44, 134, 66, 5, C_CARD);
-  tft.drawRoundRect(22, 44, 134, 66, 5, C_BLUE);
-  drawLeft(langEN ? "MCU & THERMAL" : "MCU & TERMICA", 28, 48, C_CYAN, 1);
+  tft.fillRoundRect(22, 36, 134, 54, 5, C_CARD);
+  tft.drawRoundRect(22, 36, 134, 54, 5, C_BLUE);
+  drawLeft(langEN ? "MCU & THERMAL" : "MCU & TERMICA", 28, 39, C_CYAN, 1);
 
-  tft.fillRoundRect(164, 44, 134, 66, 5, C_CARD);
-  tft.drawRoundRect(164, 44, 134, 66, 5, C_BLUE);
-  drawLeft(langEN ? "MEMORY & TFT" : "MEMORIA & TFT", 170, 48, C_CYAN, 1);
+  tft.fillRoundRect(164, 36, 134, 54, 5, C_CARD);
+  tft.drawRoundRect(164, 36, 134, 54, 5, C_BLUE);
+  drawLeft(langEN ? "MEMORY & TFT" : "MEMORIA & TFT", 170, 39, C_CYAN, 1);
 
-  tft.fillRoundRect(22, 116, 276, 44, 5, C_CARD);
-  tft.drawRoundRect(22, 116, 276, 44, 5, C_BLUE);
-  drawLeft(langEN ? "DUAL-CORE & I2S AUDIO (44.1kHz)" : "NUCLEOS & AUDIO I2S (44.1kHz)", 28, 120, C_CYAN, 1);
+  tft.fillRoundRect(22, 94, 276, 34, 5, C_CARD);
+  tft.drawRoundRect(22, 94, 276, 34, 5, C_BLUE);
+  drawLeft(langEN ? "DUAL-CORE & I2S AUDIO (44.1kHz)" : "NUCLEOS & AUDIO I2S (44.1kHz)", 28, 97, C_CYAN, 1);
 
-  tft.fillRoundRect(22, 166, 276, 39, 5, C_CARD);
-  tft.drawRoundRect(22, 166, 276, 39, 5, C_BLUE);
-  drawLeft(langEN ? "LIVE GPIO BUTTON TEST" : "BOTONES EN VIVO (GPIO)", 28, 170, C_CYAN, 1);
+  tft.fillRoundRect(22, 132, 276, 36, 5, C_CARD);
+  tft.fillRoundRect(22, 172, 276, 34, 5, C_CARD);
 
   drawDevMonitorDynamic();
 }
@@ -1596,12 +1711,56 @@ void drawDevMonitorOverlay() {
 // 9. LÓGICA DE ENTRADA Y ACTUALIZACIÓN (NÚCLEO 0)
 // ============================================================================
 void handleInput(ButtonId btn) {
-  if (btn == B_NONE || state == STATE_BOOT || state == STATE_SLEEP) return;
+  if (btn == B_NONE || state == STATE_BOOT || state == STATE_SLEEP || state == STATE_DOOM) return;
 
   if (overlay == OV_DEV_MONITOR) {
-    // Todos los botones (incluido B con toque corto) solo hacen feedback para probar GPIO;
-    // salir requiere mantener B presionado 1.2s (gestionado en updateSystem)
-    playToneAsync(760, 25);
+    unsigned long now = millis();
+
+    // Si está activo el Modo Prueba de Botones, ninguna tecla mueve el menú ni cambia el límite
+    if (devBtnTestActive) {
+      playToneAsync(440 + (int)btn * 65, 30);
+      overlayPartialRedraw = true;
+      return;
+    }
+
+    if (btn == B_UP || btn == B_DOWN) {
+      devMenuIndex = 1 - devMenuIndex;
+      playToneAsync(600, 30);
+    } else if (devMenuIndex == 0) {
+      // Opción 0: Limitador parental de tiempo
+      if (btn == B_LEFT) {
+        if (sessionLimitMinutes > 1) sessionLimitMinutes--;
+        else sessionLimitMinutes = 10;
+        if (sessionLimitEnabled) sessionLimitStartMs = now;
+        playToneAsync(620, 30);
+      } else if (btn == B_RIGHT) {
+        if (sessionLimitMinutes < 10) sessionLimitMinutes++;
+        else sessionLimitMinutes = 1;
+        if (sessionLimitEnabled) sessionLimitStartMs = now;
+        playToneAsync(740, 30);
+      } else if (btn == B_A) {
+        sessionLimitEnabled = !sessionLimitEnabled;
+        if (sessionLimitEnabled) {
+          sessionLimitStartMs = now;
+          playToneAsync(880, 45);
+          playToneAsync(1175, 70);
+        } else {
+          sessionLimitStartMs = 0;
+          playToneAsync(440, 60);
+        }
+      }
+    } else if (devMenuIndex == 1) {
+      // Opción 1: Entrar al Modo Prueba de Botones en Vivo
+      if (btn == B_A) {
+        devBtnTestActive = true;
+        devBHoldStartMs = 0;
+        lastDevHoldStep = -1;
+        devWaitBRelease = false;
+        playToneAsync(980, 45);
+        playToneAsync(1318, 65);
+      }
+    }
+
     overlayPartialRedraw = true;
     return;
   }
@@ -1708,11 +1867,32 @@ void handleInput(ButtonId btn) {
 
   if (state == STATE_TITLE) {
     if (btn == B_START) {
+      doomCodeStep = 0;
       playToneAsync(659, 80); playToneAsync(0, 20); playToneAsync(1046, 150);
       state = STATE_MENU;
       menuRow = 0;
       menuAnimOffset = 0;
       fullRedraw = true;
+      return;
+    }
+
+    // Secuencia oculta para entrar a DOOM: ABAJO, ABAJO, IZQUIERDA, DERECHA, B, A
+    if (btn == DOOM_SECRET_CODE[doomCodeStep]) {
+      doomCodeStep++;
+      playToneAsync(220 + doomCodeStep * 55, 35);
+      if (doomCodeStep >= 6) {
+        doomCodeStep = 0;
+        tft.forceLandscape320x240();
+        tft.fillScreen(C_RED);
+        drawCentered("DOOM // UAC ACCESS", 160, 120, C_YELLOW, 2);
+        delay(220);
+        aqTail = aqHead;
+        doomEnter(&tft, BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B, BTN_SELECT, BTN_START);
+        doomAudioMode = true;
+        state = STATE_DOOM;
+      }
+    } else {
+      doomCodeStep = (btn == DOOM_SECRET_CODE[0]) ? 1 : 0;
     }
     return;
   }
@@ -1849,7 +2029,7 @@ void handleInput(ButtonId btn) {
     }
   }
 
-  // --- Controles Juego 2: Memorice (100% incremental, 0% parpadeo) ---
+  // --- Controles Juego 2: Memorice ---
   else if (state == STATE_GAME_MEMORICE) {
     if ((memWin || memLoseReason > 0) && btn == B_A) {
       playToneAsync(880, 70);
@@ -1918,7 +2098,7 @@ void handleInput(ButtonId btn) {
     }
   }
 
-  // --- Controles Juego 3: Apple Worm (100% por celdas, 0% parpadeo) ---
+  // --- Controles Juego 3: Apple Worm ---
   else if (state == STATE_GAME_WORM) {
     if (wormStatus >= 2 && btn == B_A) {
       playToneAsync(900, 60);
@@ -2003,9 +2183,12 @@ void handleInput(ButtonId btn) {
 }
 
 void updateSystem() {
-  if (state == STATE_SLEEP) return;
+  if (state == STATE_SLEEP || state == STATE_DOOM) return;
 
   unsigned long now = millis();
+  unsigned long dtMs = (lastLoopMs > 0 && now >= lastLoopMs) ? (now - lastLoopMs) : 16UL;
+  lastLoopMs = now;
+
   devLoopCounter++;
   if (now - devFpsSampleMs >= 500) {
     devMeasuredHz = (int)((devLoopCounter * 1000UL) / max(1UL, now - devFpsSampleMs));
@@ -2013,11 +2196,11 @@ void updateSystem() {
     devFpsSampleMs = now;
   }
 
-  // Atajo oculto en el Menú Principal: mantener SELECT + ARRIBA por 1.0s
+  // Atajo oculto en Menu Principal: SELECT + B mantenido 1.0 s
   if (state == STATE_MENU && overlay == OV_NONE) {
     bool selHeld = (digitalRead(BTN_SELECT) == LOW);
-    bool upHeld  = (digitalRead(BTN_UP) == LOW);
-    if (selHeld && upHeld) {
+    bool bHeld   = (digitalRead(BTN_B) == LOW);
+    if (selHeld && bHeld) {
       if (menuDevHoldStartMs == 0) {
         menuDevHoldStartMs = now;
       } else if (now - menuDevHoldStartMs >= 1000) {
@@ -2044,9 +2227,10 @@ void updateSystem() {
 
   if (overlay != OV_NONE) {
     if (overlay == OV_DEV_MONITOR) {
-      // Salir manteniendo B presionado durante 1.2 segundos
       bool bHeld = (digitalRead(BTN_B) == LOW);
-      if (bHeld) {
+      if (devWaitBRelease) {
+        if (!bHeld) devWaitBRelease = false;
+      } else if (bHeld) {
         if (devBHoldStartMs == 0) {
           devBHoldStartMs = now;
         }
@@ -2054,13 +2238,22 @@ void updateSystem() {
         if (heldMs >= 1200) {
           devBHoldStartMs = 0;
           lastDevHoldStep = -1;
-          overlay = OV_NONE;
+          devWaitBRelease = true;
           btnLastState[B_B] = LOW;
           btnLastDebounce[B_B] = now;
           playToneAsync(523, 50);
           playToneAsync(392, 70);
-          fullRedraw = true;
-          return;
+
+          if (devBtnTestActive) {
+            // Sale solo del modo Prueba de Botones y vuelve a la navegación del Monitor
+            devBtnTestActive = false;
+            overlayPartialRedraw = true;
+          } else {
+            // Sale del Monitor de Sistema completo
+            overlay = OV_NONE;
+            fullRedraw = true;
+            return;
+          }
         }
         int step = (int)((heldMs * 20) / 1200);
         if (step != lastDevHoldStep) {
@@ -2074,8 +2267,10 @@ void updateSystem() {
       }
 
       uint8_t mask = 0;
-      for (int i = 0; i < 8; i++) {
-        if (digitalRead(BTN_PINS[i]) == LOW) mask |= (1 << i);
+      if (devBtnTestActive) {
+        for (int i = 0; i < 8; i++) {
+          if (digitalRead(BTN_PINS[i]) == LOW) mask |= (1 << i);
+        }
       }
       if (mask != lastDevBtnMask || (now - lastDevUpdateMs >= 200)) {
         lastDevBtnMask = mask;
@@ -2083,8 +2278,9 @@ void updateSystem() {
         overlayPartialRedraw = true;
       }
     }
-    if (state == STATE_GAME_MEMORICE && memTimeLimit > 0) {
-      memStartMs += 16;
+    // Congelar exactamente el reloj de Memorice mientras cualquier overlay esté abierto
+    if (state == STATE_GAME_MEMORICE && memTimeLimit > 0 && !memWin && memLoseReason == 0) {
+      memStartMs += dtMs;
     }
     return;
   }
@@ -2096,8 +2292,8 @@ void updateSystem() {
       playBootJingle();
     }
 
-    // Acceso tipo BIOS al arrancar: mantener SELECT + ARRIBA durante el boot
-    if (!bootBiosTriggered && (digitalRead(BTN_SELECT) == LOW) && (digitalRead(BTN_UP) == LOW)) {
+    // Atajo oculto en Boot: SELECT + B
+    if (!bootBiosTriggered && (digitalRead(BTN_SELECT) == LOW) && (digitalRead(BTN_B) == LOW)) {
       bootBiosTriggered = true;
       playToneAsync(1046, 55);
       playToneAsync(1318, 85);
@@ -2117,6 +2313,7 @@ void updateSystem() {
         openDevMonitor(now);
       } else {
         state = STATE_TITLE;
+        doomCodeStep = 0;
         lastTitleBlink = true;
         fullRedraw = true;
       }
@@ -2237,7 +2434,7 @@ void updateSystem() {
 }
 
 void renderFrame() {
-  if (state == STATE_SLEEP) return;
+  if (state == STATE_SLEEP || state == STATE_DOOM) return;
 
   if (state != STATE_GAME_WORM) {
     wormBgDrawn = false;
@@ -2342,6 +2539,7 @@ void setup() {
 
   randomSeed(analogRead(28));
   bootStartMs = millis();
+  lastLoopMs = bootStartMs;
   devFpsSampleMs = bootStartMs;
   bootBiosTriggered = false;
   prevBootBiosTriggered = false;
@@ -2353,7 +2551,6 @@ void loop() {
   bool selHeld = (digitalRead(BTN_SELECT) == LOW);
   bool staHeld = (digitalRead(BTN_START) == LOW);
 
-  // Si está suspendida, solo despierta presionando START solo (sin SELECT)
   if (state == STATE_SLEEP) {
     if (staHeld && !selHeld && (now - lastSleepToggleMs > 600)) {
       lastSleepToggleMs = now;
@@ -2363,10 +2560,33 @@ void loop() {
     return;
   }
 
-  // Atajo SELECT + START simultáneo -> Suspender consola
+  // Verificar limitador parental de tiempo si está encendido (ON)
+  if (sessionLimitEnabled && state != STATE_BOOT) {
+    unsigned long limitTotalMs = (unsigned long)sessionLimitMinutes * 60000UL;
+    if (now - sessionLimitStartMs >= limitTotalMs) {
+      triggerSessionLimitReached();
+      return;
+    }
+  }
+
   if (state != STATE_BOOT && selHeld && staHeld && (now - lastSleepToggleMs > 500)) {
     lastSleepToggleMs = now;
     enterSleepMode();
+    return;
+  }
+
+  if (state == STATE_DOOM) {
+    if (!doomTick()) {
+      doomAudioMode = false;
+      for (int i = 0; i < 8; i++) {
+        btnLastState[i] = digitalRead(BTN_PINS[i]);
+        btnLastDebounce[i] = millis();
+      }
+      state = STATE_TITLE;
+      doomCodeStep = 0;
+      lastTitleBlink = true;
+      fullRedraw = true;
+    }
     return;
   }
 
