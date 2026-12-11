@@ -2,7 +2,8 @@
 
 | Archivo | Qué es |
 | :-- | :-- |
-| `KIDBOX_presentacion_final.pdf` | **Presentación de la evaluación final (10 min): perfil, requisitos, prototipo, hallazgos y cambios** *(pendiente)* |
+| [KIDBOX_presentacion_final.pdf](KIDBOX_presentacion_final.pdf) | **Presentación de la evaluación final (10 min): perfil, placa, firmware, carcasa, probeta, presupuesto, prueba con usuarios y cambios** |
+| [KIDBOX_presentacion_semana8_2oct.pdf](KIDBOX_presentacion_semana8_2oct.pdf) | Presentación de la Semana 8 (2 oct): contexto, necesidades de usuario, concepto seleccionado, benchmark y BOM preliminar |
 | [1.KIDBOX_Requisitos_y_Requerimientos_Tecnicos.md](1.KIDBOX_Requisitos_y_Requerimientos_Tecnicos.md) | Requisitos funcionales, técnicos y metas físicas (Semana 10) |
 | [2.KIDBOX_Diagramas_Bocetos_Diseno_Fisico.md](2.KIDBOX_Diagramas_Bocetos_Diseno_Fisico.md) | Bocetos y distribución de controles (Semana 10) |
 | [3.KIDBOX_Lista_componentes_electrónicos.md](3.KIDBOX_Lista_componentes_electrónicos.md) | Lista de componentes (Semana 10) |

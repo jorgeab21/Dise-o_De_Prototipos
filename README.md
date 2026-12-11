@@ -115,7 +115,7 @@ No encontramos en el mercado chileno un dispositivo que combine las cuatro carac
 | Firmware, archivo de pines y cómo cargarlo | [firmware/](firmware/) | 🟡 Pruebas listas; falta el juego |
 | CAD, STL, probeta y CMF | [cad/](cad/) | 🟡 Fusion listo; faltan STL, probeta y CMF |
 | Experiencia de uso (2 personas) | [experiencia/](experiencia/) | ☐ Plantilla |
-| Presentación en PDF | [docs/](docs/) | ☐ |
+| Presentación en PDF | [docs/KIDBOX_presentacion_final.pdf](docs/KIDBOX_presentacion_final.pdf) | ✅ |
 
 ### Pinout (igual al esquemático, ver [firmware/pines.h](firmware/pines.h))
 
@@ -162,7 +162,7 @@ Documentacion/   Investigación y fuentes (propuesta Semana 8)
 
 | Semana | Fecha | Entrega | Documentos |
 | :-- | :-- | :-- | :-- |
-| 8 | 2 oct 2026 | Propuesta del proyecto, ideación y factibilidad (Concepto A vs. B) y BOM preliminar | [KIDBOX.md](Documentacion/KIDBOX.md) · [Documentacion KIDBOX.pdf](Documentacion/Documentacion%20KIDBOX.pdf) · [Ideación de Conceptos y factibilidad.pdf](Documentacion/Ideación%20de%20Conceptos%20y%20factibilidad.pdf) (el BOM preliminar fue reemplazado por la lista de la Semana 10) |
+| 8 | 2 oct 2026 | Propuesta del proyecto, ideación y factibilidad (Concepto A vs. B) y BOM preliminar | [Presentación](docs/KIDBOX_presentacion_semana8_2oct.pdf) · [KIDBOX.md](Documentacion/KIDBOX.md) · [Documentacion KIDBOX.pdf](Documentacion/Documentacion%20KIDBOX.pdf) · [Ideación de Conceptos y factibilidad.pdf](Documentacion/Ideación%20de%20Conceptos%20y%20factibilidad.pdf) (el BOM preliminar fue reemplazado por la lista de la Semana 10) |
 | 10 | 16 oct 2026 | Requisitos, bocetos, BOM, arquitectura HW/SW, PCB/Gerber y plan de desarrollo | [1. Requisitos](docs/1.KIDBOX_Requisitos_y_Requerimientos_Tecnicos.md) · [2. Bocetos](docs/2.KIDBOX_Diagramas_Bocetos_Diseno_Fisico.md) · [3. Componentes](docs/3.KIDBOX_Lista_componentes_electrónicos.md) · [4. Arquitectura](docs/4.KIDBOX_Diagrama_arquitectura_del_Sistema.md) · [5. PCB](hardware/) · [6. Plan](docs/6.KIDBOX_Plan_de_Desarrollo.md) |
 | 11 | 28 oct 2026 | PCB v1.0 enviada a fabricar | [hardware/](hardware/) |
 | 15 | *(confirmar)* | Evaluación del prototipo en mesa | Ver *Entrega final* arriba |
